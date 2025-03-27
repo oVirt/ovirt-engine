@@ -30,4 +30,4 @@
     line: 'vnc_sasl=1'
     mode: 0644
   notify:
-    populate service facts and restart libvirtd
+    Populate service facts and restart libvirtd
