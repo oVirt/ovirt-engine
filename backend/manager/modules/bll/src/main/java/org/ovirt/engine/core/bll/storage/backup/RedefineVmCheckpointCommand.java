@@ -20,6 +20,7 @@ import org.ovirt.engine.core.common.businessentities.ActionGroup;
 import org.ovirt.engine.core.common.businessentities.VmBackup;
 import org.ovirt.engine.core.common.businessentities.VmCheckpoint;
 import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
+import org.ovirt.engine.core.common.errors.EngineError;
 import org.ovirt.engine.core.common.errors.EngineException;
 import org.ovirt.engine.core.common.vdscommands.VDSCommandType;
 import org.ovirt.engine.core.common.vdscommands.VDSReturnValue;
@@ -85,18 +86,35 @@ public class RedefineVmCheckpointCommand<T extends VmBackupParameters> extends V
 
         for (VmCheckpoint checkpoint : checkpointsToSync) {
             boolean checkpointRedefined = false;
+            VmCheckpointIds vmCheckpointIds = null;
             // Checkpoint can be redefined in bulks, currently redefine one checkpoint at a time
             VDSReturnValue redefineVdsReturnValue = performRedefineCheckpoint(checkpoint);
             if (redefineVdsReturnValue != null) {
-                VmCheckpointIds vmCheckpointIds = (VmCheckpointIds) redefineVdsReturnValue.getReturnValue();
+                vmCheckpointIds = (VmCheckpointIds) redefineVdsReturnValue.getReturnValue();
                 checkpointRedefined = vmCheckpointIds != null && vmCheckpointIds.getError() == null &&
                         !vmCheckpointIds.getCheckpointIds().isEmpty();
             }
 
             if (!checkpointRedefined) {
-                log.error("Failed to redefine VM '{}' checkpoint '{}', removing the VM checkpoints chain",
+                if (!isCheckpointBroken(vmCheckpointIds)) {
+                    // A transient failure (an unreachable host, a migration in progress, an
+                    // internal libvirt error) - the checkpoints chain is still valid, keep it
+                    // and fail the command so the backup can be retried.
+                    log.error("Failed to redefine VM '{}' checkpoint '{}' ({}), keeping the VM checkpoints chain",
+                            getVmId(),
+                            checkpoint.getId(),
+                            vmCheckpointIds != null && vmCheckpointIds.getError() != null
+                                    ? vmCheckpointIds.getError()
+                                    : "no checkpoint was redefined");
+                    setSucceeded(false);
+                    return;
+                }
+                log.error("Failed to redefine VM '{}' checkpoint '{}' ({}), removing the VM checkpoints chain",
                         getVmId(),
-                        checkpoint.getId());
+                        checkpoint.getId(),
+                        vmCheckpointIds != null && vmCheckpointIds.getError() != null
+                                ? vmCheckpointIds.getError()
+                                : "no checkpoint was redefined");
                 removeCheckpointChain(definedCheckpointsIds);
                 return;
             }
@@ -114,21 +132,34 @@ public class RedefineVmCheckpointCommand<T extends VmBackupParameters> extends V
         // Redefine fromCheckpoint, no need to check if checkpoint already defined,
         // redefinition will succeed in this case.
         VmCheckpoint fromCheckpoint = vmCheckpointDao.get(getParameters().getVmBackup().getFromCheckpointId());
-        boolean checkpointRedefined = false;
-
         VDSReturnValue redefineVdsReturnValue = performRedefineCheckpoint(fromCheckpoint);
+        VmCheckpointIds vmCheckpointIds = null;
         if (redefineVdsReturnValue != null) {
-            VmCheckpointIds vmCheckpointIds = (VmCheckpointIds) redefineVdsReturnValue.getReturnValue();
-            checkpointRedefined = vmCheckpointIds != null &&
-                    vmCheckpointIds.getError() == null &&
-                    !vmCheckpointIds.getCheckpointIds().isEmpty() &&
-                    fromCheckpoint.getId().equals(Guid.createGuidFromString(vmCheckpointIds.getCheckpointIds().get(0)));
+            vmCheckpointIds = (VmCheckpointIds) redefineVdsReturnValue.getReturnValue();
         }
+        boolean checkpointRedefined = vmCheckpointIds != null &&
+                vmCheckpointIds.getError() == null &&
+                !vmCheckpointIds.getCheckpointIds().isEmpty() &&
+                fromCheckpoint.getId().equals(Guid.createGuidFromString(vmCheckpointIds.getCheckpointIds().get(0)));
 
         if (!checkpointRedefined) {
-            log.error("Failed to redefine VM '{}' checkpoint '{}', removing the VM checkpoints chain",
+            if (!isCheckpointBroken(vmCheckpointIds)) {
+                // A transient failure - the checkpoints chain is still valid, keep it
+                // and fail the command so the backup can be retried.
+                log.error("Failed to redefine VM '{}' checkpoint '{}' ({}), keeping the VM checkpoints chain",
+                        getVmId(),
+                        fromCheckpoint.getId(),
+                        vmCheckpointIds != null && vmCheckpointIds.getError() != null
+                                ? vmCheckpointIds.getError()
+                                : "no checkpoint was redefined");
+                return false;
+            }
+            log.error("Failed to redefine VM '{}' checkpoint '{}' ({}), removing the VM checkpoints chain",
                     getVmId(),
-                    fromCheckpoint.getId());
+                    fromCheckpoint.getId(),
+                    vmCheckpointIds != null && vmCheckpointIds.getError() != null
+                            ? vmCheckpointIds.getError()
+                            : "no checkpoint was redefined");
 
             VDSReturnValue listVdsReturnValue = performVmCheckpointsOperation(VDSCommandType.ListVmCheckpoints,
                     new VdsAndVmIDVDSParametersBase(getVdsId(), getVmId()));
@@ -197,7 +228,9 @@ public class RedefineVmCheckpointCommand<T extends VmBackupParameters> extends V
         vmBackup.setFromCheckpointId(checkpoint.getParentId());
         vmBackup.setCreationDate(checkpoint.getCreationDate());
 
-        return new VmBackupVDSParameters(getVdsId(), vmBackup);
+        VmBackupVDSParameters params = new VmBackupVDSParameters(getVdsId(), vmBackup);
+        params.setValidateCheckpoints(getParameters().isValidateCheckpoints());
+        return params;
     }
 
     private VDSReturnValue performVmCheckpointsOperation(VDSCommandType vdsCommandType,
@@ -234,6 +267,24 @@ public class RedefineVmCheckpointCommand<T extends VmBackupParameters> extends V
             vmCheckpointDao.removeAllCheckpointsByVmId(getVmId());
             return null;
         });
+    }
+
+    /**
+     * Tells a checkpoint that is really broken from a transient redefine failure. vdsm translates
+     * the libvirt errors of a failed checkpoint redefine to the checkpoint error codes of the
+     * schema (NoSuchCheckpointError / InconsistentCheckpointError); anything else (an internal
+     * libvirt error, a migration in progress, ...) does not say anything about the checkpoint's
+     * bitmap, and its chain must be kept so the next backup can retry.
+     */
+    private static boolean isCheckpointBroken(VmCheckpointIds vmCheckpointIds) {
+        if (vmCheckpointIds == null || vmCheckpointIds.getError() == null) {
+            // No answer at all - e.g. the host became unreachable mid-redefine, or no checkpoint
+            // was redefined without an error reported. Treat the state as unknown, not broken.
+            return false;
+        }
+        EngineError errorCode = vmCheckpointIds.getError().getCode();
+        return errorCode == EngineError.NoSuchCheckpointError
+                || errorCode == EngineError.InconsistentCheckpointError;
     }
 
     @Override
