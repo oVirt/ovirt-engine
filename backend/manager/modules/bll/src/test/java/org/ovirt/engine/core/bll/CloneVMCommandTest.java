@@ -10,6 +10,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.stream.Stream;
 
+import javax.enterprise.inject.Instance;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,6 +43,7 @@ import org.ovirt.engine.core.compat.Version;
 import org.ovirt.engine.core.dao.ClusterDao;
 import org.ovirt.engine.core.dao.DiskDao;
 import org.ovirt.engine.core.dao.StorageDomainDao;
+import org.ovirt.engine.core.dao.VdsDao;
 import org.ovirt.engine.core.dao.VmDao;
 import org.ovirt.engine.core.dao.VmTemplateDao;
 import org.ovirt.engine.core.utils.MockConfigDescriptor;
@@ -68,6 +71,10 @@ public class CloneVMCommandTest extends BaseCommandTest {
     private VmTemplateHandler vmTemplateHandler;
     @Mock
     private BackendInternal backendInternal;
+    @Mock
+    private VdsDao vdsDao;
+    @Mock
+    private Instance<EmulatedMachinePinningHandler> emulatedMachinePinningHandlerInstance;
 
     DiskImage disk = new DiskImage();
 
@@ -88,6 +95,10 @@ public class CloneVMCommandTest extends BaseCommandTest {
 
     @BeforeEach
     public void setUp() {
+        EmulatedMachinePinningHandler emulatedMachinePinningHandler =
+                I440fxHandlerTestSupport.pinningHandler(vdsDao);
+        when(emulatedMachinePinningHandlerInstance.get()).thenReturn(emulatedMachinePinningHandler);
+
         VmBase vmBase = new VmBase();
         vmBase.setBiosType(BiosType.Q35_SEA_BIOS);
         doReturn(vmBase).when(cmd).getVmBase(any());
