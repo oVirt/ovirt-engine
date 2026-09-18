@@ -31,6 +31,11 @@ public class TemplateVmModelBehavior extends VmModelBehaviorBase<UnitVmModel> {
     }
 
     @Override
+    protected boolean isEditExisting() {
+        return true;
+    }
+
+    @Override
     public void initialize() {
         super.initialize();
         toggleAutoSetVmHostname();

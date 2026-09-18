@@ -8,7 +8,7 @@ import com.google.gwt.user.client.ui.ValueLabel;
 public class BiosTypeLabel extends ValueLabel<BiosType> {
 
     public BiosTypeLabel() {
-        super(new BiosTypeRenderer());
+        this(new BiosTypeRenderer());
     }
 
     public BiosTypeLabel(BiosTypeRenderer renderer) {
