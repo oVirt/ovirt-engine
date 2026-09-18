@@ -1270,8 +1270,7 @@ public abstract class VmModelBehaviorBase<TModel extends UnitVmModel> {
         }
 
         BiosType selectedBiosType = getSelectedBiosType();
-        boolean isI440fx = selectedBiosType != null
-                && selectedBiosType.getChipsetType() == ChipsetType.I440FX;
+        boolean isI440fx = isPcI440fx(selectedBiosType, cluster);
 
         // Capture the cluster identity at query time: both async callbacks below write
         // into the shared combobox, and a rapid cluster switch can deliver a stale
@@ -1290,15 +1289,15 @@ public abstract class VmModelBehaviorBase<TModel extends UnitVmModel> {
                             && isQueryStillCurrent(queriedClusterId)) {
                         Set<String> emulatedSet;
                         if (isI440fx) {
-                            // For i440fx VMs: show only i440fx-compatible machine types
-                            // and make selection mandatory (no empty entry).
+                            // For PC i440fx VMs: show only i440fx machine types and make
+                            // selection mandatory (no empty entry). Non-x86 VMs keep the
+                            // empty inherit option and their architecture's machine types.
                             emulatedSet = returnValue.stream()
-                                    .filter(m -> ChipsetType.fromMachineType(m) == ChipsetType.I440FX
-                                            || ChipsetType.fromMachineType(m) == null) // s390x types return null from fromMachineType() and are treated as I440FX-compatible by chipsetMatches convention
+                                    .filter(m -> ChipsetType.fromMachineType(m) == ChipsetType.I440FX)
                                     .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
                         } else {
-                            // For Q35 VMs: exclude i440fx-only machine types and include the empty
-                            // option (empty = inherit from cluster default).
+                            // For Q35 and non-x86 VMs: exclude i440fx-only machine types and
+                            // include the empty option (empty = inherit from cluster default).
                             emulatedSet = returnValue.stream()
                                     .filter(m -> ChipsetType.fromMachineType(m) != ChipsetType.I440FX)
                                     .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
@@ -1338,6 +1337,12 @@ public abstract class VmModelBehaviorBase<TModel extends UnitVmModel> {
                 }), cluster.getId(), hosts -> hostsHolder[0] = hosts);
     }
 
+    static boolean isPcI440fx(BiosType biosType, Cluster cluster) {
+        return !ClusterEmulatedMachines.isNonX86Architecture(cluster)
+                && biosType != null
+                && biosType.getChipsetType() == ChipsetType.I440FX;
+    }
+
     /**
      * Whether the dialog edits an existing entity (VM) rather than creating a new one.
      * Only new entities may get an auto-derived emulated machine prefill; edits must
@@ -1358,21 +1363,12 @@ public abstract class VmModelBehaviorBase<TModel extends UnitVmModel> {
     }
 
     /**
-     * Selects the default i440fx emulated machine from {@code commonMachines} —
-     * the intersection of types supported by every host in the cluster.
-     * Picks the newest by version order, excluding the floating {@code pc} alias: that
-     * alias is what libvirt defaults to when no machine type is given (see
-     * {@code VmInfoBuildUtils.getEmulatedMachineByClusterArch}), i.e. its meaning moves
-     * with every QEMU release, so it cannot serve as a pin. Mirrors the backend's
-     * {@link ClusterEmulatedMachines#pickNewVmI440fxMachine}: when only the alias is left,
-     * nothing is selected and the user must choose explicitly.
+     * Selects the default i440fx emulated machine using the same newest-common-type
+     * rule as the backend; leaves the field blank when no sound pin can be derived.
      */
     void applyI440fxDefault(Set<String> commonMachines) {
-        String def = commonMachines.stream()
-                .filter(m -> !"pc".equalsIgnoreCase(m)) //$NON-NLS-1$
-                .max(ClusterEmulatedMachines::compareEmulatedMachineVersions)
-                .orElse(null);
-        getModel().getEmulatedMachine().setSelectedItem(def);
+        getModel().getEmulatedMachine().setSelectedItem(
+                ClusterEmulatedMachines.pickNewVmI440fxMachine(new ArrayList<>(commonMachines)));
     }
 
     protected void updateBiosType() {
