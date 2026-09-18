@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -11,6 +12,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+
+import javax.enterprise.inject.Instance;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.mockito.InjectMocks;
@@ -38,6 +41,7 @@ import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.compat.Version;
 import org.ovirt.engine.core.dao.DiskImageDao;
 import org.ovirt.engine.core.dao.StorageDomainDao;
+import org.ovirt.engine.core.dao.VdsDao;
 import org.ovirt.engine.core.utils.InjectedMock;
 
 public abstract class AddVmCommandTestBase<T extends AddVmCommand<?>> extends BaseCommandTest {
@@ -70,6 +74,14 @@ public abstract class AddVmCommandTestBase<T extends AddVmCommand<?>> extends Ba
     @Mock
     private DiskImageDao diskImageDao;
 
+    @Mock
+    protected VdsDao vdsDao;
+
+    private EmulatedMachinePinningHandler emulatedMachinePinningHandler;
+
+    @Mock
+    private Instance<EmulatedMachinePinningHandler> emulatedMachinePinningHandlerInstance;
+
     @Spy
     @InjectMocks
     private VmHandler vmHandler;
@@ -87,6 +99,11 @@ public abstract class AddVmCommandTestBase<T extends AddVmCommand<?>> extends Ba
 
     @BeforeEach
     public void setUp() {
+        // the pinning handler is fetched via CDI Instance in AddVmCommand.init();
+        // give the command the real (mock-wired) instance
+        emulatedMachinePinningHandler = I440fxHandlerTestSupport.pinningHandler(vdsDao);
+        when(emulatedMachinePinningHandlerInstance.get()).thenReturn(emulatedMachinePinningHandler);
+
         initCluster();
         cmd.setClusterId(cluster.getId());
         cmd.setCluster(cluster);
