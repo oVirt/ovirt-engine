@@ -20,6 +20,7 @@ import org.ovirt.engine.core.bll.quota.QuotaVdsDependent;
 import org.ovirt.engine.core.bll.utils.CompensationUtils;
 import org.ovirt.engine.core.bll.utils.IconUtils;
 import org.ovirt.engine.core.bll.utils.PermissionSubject;
+import org.ovirt.engine.core.bll.validator.EmulatedMachineValidator;
 import org.ovirt.engine.core.bll.validator.IconValidator;
 import org.ovirt.engine.core.bll.validator.VmValidator;
 import org.ovirt.engine.core.bll.validator.VmWatchdogValidator;
@@ -321,6 +322,13 @@ public class UpdateVmTemplateCommand<T extends UpdateVmTemplateParameters> exten
         }
 
         if (!validate(VmValidator.isBiosTypeSupported(getVmTemplate(), getCluster(), osRepository))) {
+            return false;
+        }
+
+        EmulatedMachineValidator emulatedMachineValidator =
+                new EmulatedMachineValidator(getParameters().getVmTemplateData(), getCluster());
+        if (!validate(emulatedMachineValidator.validateI440fxPinRequired())
+                || !validate(emulatedMachineValidator.validateChipsetConsistency())) {
             return false;
         }
 
