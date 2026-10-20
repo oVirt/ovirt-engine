@@ -2987,7 +2987,7 @@ CREATE TABLE vm_static (
     original_template_name character varying(255) DEFAULT NULL::character varying,
     migration_downtime integer,
     template_version_number integer,
-    template_version_name character varying(40) DEFAULT NULL::character varying,
+    template_version_name character varying(255) DEFAULT NULL::character varying,
     serial_number_policy smallint,
     custom_serial_number character varying(255) DEFAULT NULL::character varying,
     is_boot_menu_enabled boolean DEFAULT false NOT NULL,
