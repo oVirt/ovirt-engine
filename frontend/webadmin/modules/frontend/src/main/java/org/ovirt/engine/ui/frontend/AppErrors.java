@@ -1819,6 +1819,8 @@ public interface AppErrors extends ConstantsWithLookup {
 
     String VALIDATION_VM_TEMPLATE_NAME_MAX();
 
+    String VALIDATION_VM_TEMPLATE_VERSION_NAME_MAX();
+
     String VALIDATION_DISK_INTERFACE_NOT_NULL();
 
     String VALIDATION_VOLUME_TYPE_NOT_NULL();
