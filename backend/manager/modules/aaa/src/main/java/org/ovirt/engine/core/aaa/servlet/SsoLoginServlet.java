@@ -39,11 +39,7 @@ public class SsoLoginServlet extends HttpServlet {
         String scope = String.format("ovirt-app-admin ovirt-app-portal ovirt-ext=auth:sequence-priority=%s",
                 EngineLocalConfig.getInstance().getProperty(authSequencePriorityPropertyName));
 
-        String redirectUri = String.format("%s://%s:%s%s",
-                request.getScheme(),
-                FiltersHelper.getRedirectUriServerName(request.getServerName()),
-                request.getServerPort(),
-                postActionUrl);
+        String redirectUri = FiltersHelper.getSchemeHostPort(request) + postActionUrl;
 
         URLBuilder urlBuilder = new URLBuilder(FiltersHelper.getEngineSsoUrl(request), "/oauth/authorize")
                 .addParameter("client_id", EngineLocalConfig.getInstance().getProperty("ENGINE_SSO_CLIENT_ID"))

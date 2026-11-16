@@ -71,10 +71,8 @@ public class SsoLogoutServlet extends HttpServlet {
         if (StringUtils.isNotEmpty(error_description)) {
             log.error("Unable to logout user: {}", error_description);
         }
-        String url = String.format("%s://%s:%s%s/oauth2-callback", request.getScheme(),
-                FiltersHelper.getRedirectUriServerName(request.getServerName()),
-                request.getServerPort(),
-                EngineLocalConfig.getInstance().getProperty("ENGINE_URI"));
+        String url = FiltersHelper.getSchemeHostPort(request)
+                + EngineLocalConfig.getInstance().getProperty("ENGINE_URI") + "/oauth2-callback";
         String redirectUri = new URLBuilder(url)
                 .addParameter("error_description", StringUtils.defaultIfEmpty(error_description, ""))
                 .addParameter("error", StringUtils.defaultIfEmpty(error, "")).build();
@@ -85,10 +83,8 @@ public class SsoLogoutServlet extends HttpServlet {
         }
         if (StringUtils.isEmpty(error_description) &&
                 EngineLocalConfig.getInstance().getBoolean("ENGINE_SSO_ENABLE_EXTERNAL_SSO")) {
-            String logoutUrl = String.format("%s://%s:%s%s", request.getScheme(),
-                    FiltersHelper.getRedirectUriServerName(request.getServerName()),
-                    request.getServerPort(),
-                    EngineLocalConfig.getInstance().getProperty("ENGINE_SSO_EXTERNAL_SSO_LOGOUT_URI"));
+            String logoutUrl = FiltersHelper.getSchemeHostPort(request)
+                    + EngineLocalConfig.getInstance().getProperty("ENGINE_SSO_EXTERNAL_SSO_LOGOUT_URI");
             if (StringUtils.isNotEmpty(logoutUrl)) {
                 redirectUri = new URLBuilder(logoutUrl).addParameter("logout", redirectUri).build();
             }

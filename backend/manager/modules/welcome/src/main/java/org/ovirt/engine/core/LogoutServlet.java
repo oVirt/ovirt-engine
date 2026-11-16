@@ -44,10 +44,8 @@ public class LogoutServlet extends HttpServlet {
 
         if (StringUtils.isEmpty(errorDescription) &&
                 EngineLocalConfig.getInstance().getBoolean("ENGINE_SSO_ENABLE_EXTERNAL_SSO")) {
-            String logoutUrl = String.format("%s://%s:%s%s", request.getScheme(),
-                    FiltersHelper.getRedirectUriServerName(request.getServerName()),
-                    request.getServerPort(),
-                    EngineLocalConfig.getInstance().getProperty("ENGINE_SSO_EXTERNAL_SSO_LOGOUT_URI"));
+            String logoutUrl = FiltersHelper.getSchemeHostPort(request)
+                    + EngineLocalConfig.getInstance().getProperty("ENGINE_SSO_EXTERNAL_SSO_LOGOUT_URI");
             if (StringUtils.isNotEmpty(logoutUrl)) {
                 redirectUri = new URLBuilder(logoutUrl).addParameter("logout", redirectUri).build();
             }
