@@ -261,6 +261,11 @@ MANAGEDBLOCK_DB_URL="jdbc:postgresql://${MANAGEDBLOCK_DB_HOST}:${MANAGEDBLOCK_DB
 #
 # Keycloak Database connection details
 #
+# Note: the engine service never reads these. They are consumed by
+# the ovirt-engine-keycloak setup (database provisioning, via
+# /etc/ovirt-engine/engine.conf.d) and by engine-backup - the same
+# one-transaction orchestration pattern as DWH_DB_* and
+# MANAGEDBLOCK_DB_* above.
 SENSITIVE_KEYS="${SENSITIVE_KEYS},KEYCLOAK_DB_PASSWORD"
 KEYCLOAK_DB_HOST="localhost"
 KEYCLOAK_DB_PORT="5432"
@@ -791,6 +796,5 @@ UI_LOG_TO_SYSLOG=false
 #
 # Logging levels
 ROOT_LOG_LEVEL="INFO"
-KEYCLOAK_LOG_LEVEL="INFO"
 CORE_BLL_LOG_LEVEL="INFO"
 ORG_OVIRT_LOG_LEVEL="INFO"
