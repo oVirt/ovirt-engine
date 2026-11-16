@@ -39,6 +39,9 @@ public class FiltersHelper {
         public static final String HEADER_WWW_AUTHENTICATE = "WWW-Authenticate";
         public static final String HEADER_PREFER = "Prefer";
         public static final String LOGOUT_INPROGRESS = "LOGOUT_INPROGRESS";
+        // non-OIDC-reserved names for oauth errors in redirect URIs
+        public static final String OAUTH_ERROR = "ovirt_error";
+        public static final String OAUTH_ERROR_DESCRIPTION = "ovirt_error_description";
     }
 
     public static final int PREFER_NEW_AUTH = 1 << 0;

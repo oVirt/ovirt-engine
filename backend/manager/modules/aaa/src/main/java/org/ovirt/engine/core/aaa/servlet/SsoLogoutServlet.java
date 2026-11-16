@@ -73,9 +73,16 @@ public class SsoLogoutServlet extends HttpServlet {
         }
         String url = FiltersHelper.getSchemeHostPort(request)
                 + EngineLocalConfig.getInstance().getProperty("ENGINE_URI") + "/oauth2-callback";
-        String redirectUri = new URLBuilder(url)
-                .addParameter("error_description", StringUtils.defaultIfEmpty(error_description, ""))
-                .addParameter("error", StringUtils.defaultIfEmpty(error, "")).build();
+        // Keycloak rejects redirect URIs carrying OIDC response param names -
+        // RedirectUtils.FORBIDDEN_OIDC_PARAMS, incl. error / error_description
+        // (https://github.com/keycloak/keycloak/pull/49959) - so pass revoke
+        // errors under our own names and emit no params on success
+        String redirectUri = url;
+        if (StringUtils.isNotEmpty(error_description)) {
+            redirectUri = new URLBuilder(url)
+                    .addParameter(FiltersHelper.Constants.OAUTH_ERROR_DESCRIPTION, error_description)
+                    .addParameter(FiltersHelper.Constants.OAUTH_ERROR, StringUtils.defaultIfEmpty(error, "")).build();
+        }
 
         if (session != null) {
             log.debug("Invalidating existing session");
