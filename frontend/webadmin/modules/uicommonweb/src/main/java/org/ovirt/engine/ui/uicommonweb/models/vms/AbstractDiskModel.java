@@ -389,7 +389,6 @@ public abstract class AbstractDiskModel extends DiskModel {
                     break;
                 default:
                     domainByDiskType = s -> true;
-                    break;
             }
 
             List<StorageDomain> filteredStorageDomains =
@@ -398,6 +397,7 @@ public abstract class AbstractDiskModel extends DiskModel {
                             .filter(d -> d.getStatus() == StorageDomainStatus.Active)
                             .sorted(new NameableComparator())
                             .collect(Collectors.toList());
+
 
             StorageDomain storage = Linq.firstOrNull(filteredStorageDomains);
             getStorageDomain().setItems(filteredStorageDomains, storage);
@@ -585,17 +585,16 @@ public abstract class AbstractDiskModel extends DiskModel {
     }
 
     private void setDiskProfilesList(List<DiskProfile> diskProfiles) {
-        List<DiskProfile> safeList = diskProfiles != null ? diskProfiles : new ArrayList<>();
-        getDiskProfile().setItems(safeList);
-
+        // set disk profiles
+        if (diskProfiles != null && !diskProfiles.isEmpty()) {
+            getDiskProfile().setItems(diskProfiles);
+        }
         // handle disk profile selected item
         Guid defaultProfileId =
-                (getDisk() != null && !getIsNew()
-                        && (getDisk().getDiskStorageType() == DiskStorageType.IMAGE
-                                || getDisk().getDiskStorageType() == DiskStorageType.MANAGED_BLOCK_STORAGE))
+                (getDisk() != null && !getIsNew() && getDisk().getDiskStorageType() == DiskStorageType.IMAGE)
                         ? ((DiskImage) getDisk()).getDiskProfileId() : null;
-        if (defaultProfileId != null && !safeList.isEmpty()) {
-            for (DiskProfile profile : safeList) {
+        if (defaultProfileId != null) {
+            for (DiskProfile profile : diskProfiles) {
                 if (profile.getId().equals(defaultProfileId)) {
                     getDiskProfile().setSelectedItem(profile);
                     return;
@@ -607,15 +606,9 @@ public abstract class AbstractDiskModel extends DiskModel {
             if (getDisk() != null) {
                 diskProfile.setName(getDiskImage().getDiskProfileName());
             }
-            safeList = new ArrayList<>(safeList);
-            safeList.add(diskProfile);
-            getDiskProfile().setItems(safeList);
+            diskProfiles.add(diskProfile);
+            getDiskProfile().setItems(diskProfiles);
             getDiskProfile().setSelectedItem(diskProfile);
-        } else if (safeList.isEmpty()) {
-            getDiskProfile().setSelectedItem(null);
-        } else {
-            // New storage domain selected with profiles; select first so selection is valid.
-            getDiskProfile().setSelectedItem(safeList.get(0));
         }
     }
 
@@ -683,9 +676,7 @@ public abstract class AbstractDiskModel extends DiskModel {
         getHost().setIsAvailable(isLunDisk);
         getStorageType().setIsAvailable(isLunDisk);
         getDataCenter().setIsAvailable(!isInVm);
-        StorageDomain sd = getStorageDomain().getSelectedItem();
-        boolean isManagedBlockDomain = sd != null && sd.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE;
-        getDiskProfile().setIsAvailable((isDiskImage || isManagedBlockDisk) && !isManagedBlockDomain);
+        getDiskProfile().setIsAvailable(isDiskImage);
         getIsIncrementalBackup().setIsAvailable(isDiskImage);
 
         if (!isDiskImage) {
@@ -963,11 +954,6 @@ public abstract class AbstractDiskModel extends DiskModel {
         }
         updateQuota(getDataCenter().getSelectedItem());
         updateDiskProfiles(getDataCenter().getSelectedItem());
-        boolean isManagedBlockDomain = selectedStorage != null && selectedStorage.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE;
-        boolean showDiskProfile = !isManagedBlockDomain
-                && (getDiskStorageType().getEntity() == DiskStorageType.IMAGE
-                        || getDiskStorageType().getEntity() == DiskStorageType.MANAGED_BLOCK_STORAGE);
-        getDiskProfile().setIsAvailable(showDiskProfile);
         updatePassDiscardAvailability();
         updatePassDiscardChangeability();
         updateWipeAfterDeleteChangeability();
@@ -1088,9 +1074,6 @@ public abstract class AbstractDiskModel extends DiskModel {
                 break;
             case MANAGED_BLOCK_STORAGE:
                 DiskImage managedBlockDisk = getManagedBlockDisk();
-                if (getDiskProfile().getSelectedItem() != null) {
-                    managedBlockDisk.setDiskProfileId(getDiskProfile().getSelectedItem().getId());
-                }
                 updateQuota(managedBlockDisk);
                 updateDiskSize(managedBlockDisk);
                 setDisk(managedBlockDisk);

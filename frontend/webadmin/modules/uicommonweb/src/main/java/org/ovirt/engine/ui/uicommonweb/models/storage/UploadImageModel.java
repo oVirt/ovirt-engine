@@ -13,7 +13,6 @@ import org.ovirt.engine.core.common.action.TransferImageStatusParameters;
 import org.ovirt.engine.core.common.businessentities.StorageDomain;
 import org.ovirt.engine.core.common.businessentities.StorageFormatType;
 import org.ovirt.engine.core.common.businessentities.StoragePool;
-import org.ovirt.engine.core.common.businessentities.profiles.DiskProfile;
 import org.ovirt.engine.core.common.businessentities.storage.Disk;
 import org.ovirt.engine.core.common.businessentities.storage.DiskContentType;
 import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
@@ -182,8 +181,15 @@ public class UploadImageModel extends Model implements ICommandTarget {
                 public void initialize() {
                     super.initialize();
 
-                    // Show disk profile for upload (IMAGE and managed block storage domains).
-                    getDiskProfile().setIsAvailable(true);
+                    // Managed block storage domains have no disk profiles
+                    getStorageDomain().getSelectedItemChangedEvent().addListener((ev, sender, args) -> {
+                        StorageDomain storageDomain = getStorageDomain().getSelectedItem();
+                        if (storageDomain != null && storageDomain.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE) {
+                            getDiskProfile().setIsAvailable(false);
+                        } else {
+                            getDiskProfile().setIsAvailable(getDiskStorageType().getEntity() == DiskStorageType.IMAGE);
+                        }
+                    });
 
                     getDataCenter().setIsChangeable(isChangeable);
                     if (!isChangeable) {
@@ -199,8 +205,6 @@ public class UploadImageModel extends Model implements ICommandTarget {
                                         List<StorageDomain> availableDomains = new ArrayList<>();
                                         availableDomains.add(storageDomain);
                                         getStorageDomain().setItems(availableDomains);
-                                        getStorageDomain().setSelectedItem(storageDomain);
-                                        loadDiskProfilesForStorageDomain(storageDomain.getId());
                                         Guid dcId = storageDomain.getStoragePoolId();
                                         if (!Guid.isNullOrEmpty(dcId)) {
                                             // Set selected data center if the list of data centers is populated.
@@ -251,22 +255,6 @@ public class UploadImageModel extends Model implements ICommandTarget {
                     // Since we populate data centers asynchronously, we may have a situation when the needed
                     // data center is still not there. So, need to wait...
                     return false;
-                }
-
-                private void loadDiskProfilesForStorageDomain(Guid storageDomainId) {
-                    Frontend.getInstance().runQuery(
-                            QueryType.GetDiskProfilesByStorageDomainId,
-                            new IdQueryParameters(storageDomainId),
-                            new AsyncQuery<QueryReturnValue>(returnValue -> {
-                                List<DiskProfile> profiles = returnValue.getReturnValue();
-                                if (profiles != null && !profiles.isEmpty()) {
-                                    getDiskProfile().setItems(profiles);
-                                    getDiskProfile().setSelectedItem(profiles.get(0));
-                                } else {
-                                    getDiskProfile().setItems(new ArrayList<>());
-                                    getDiskProfile().setSelectedItem(null);
-                                }
-                            }));
                 }
             });
         } else {
