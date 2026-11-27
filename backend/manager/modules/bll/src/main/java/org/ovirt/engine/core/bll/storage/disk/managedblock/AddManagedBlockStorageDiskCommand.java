@@ -22,6 +22,8 @@ import org.ovirt.engine.core.common.businessentities.StorageDomain;
 import org.ovirt.engine.core.common.businessentities.StoragePoolIsoMap;
 import org.ovirt.engine.core.common.businessentities.SubjectEntity;
 import org.ovirt.engine.core.common.businessentities.VmDevice;
+import org.ovirt.engine.core.common.businessentities.storage.DiskContentType;
+import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
 import org.ovirt.engine.core.common.businessentities.storage.DiskVmElement;
 import org.ovirt.engine.core.common.businessentities.storage.ImageStatus;
 import org.ovirt.engine.core.common.businessentities.storage.ManagedBlockStorage;
@@ -167,6 +169,17 @@ public class AddManagedBlockStorageDiskCommand<T extends AddManagedBlockStorageD
         disk.setSize(getDiskSize(getParameters().getDiskInfo().getSize()));
         disk.setDiskDescription(getParameters().getDiskInfo().getDiskDescription());
         disk.setShareable(getParameters().getDiskInfo().isShareable());
+        // An ISO on managed block storage is kept as a data disk: ISO disks are attached as CD-ROM
+        // by path, which managed block volumes do not provide.
+        if (getParameters().getDiskInfo().getContentType() != DiskContentType.ISO) {
+            disk.setContentType(getParameters().getDiskInfo().getContentType());
+        }
+        disk.setPropagateErrors(getParameters().getDiskInfo().getPropagateErrors());
+        if (getParameters().getDiskInfo() instanceof DiskImage) {
+            disk.setQuotaId(((DiskImage) getParameters().getDiskInfo()).getQuotaId());
+        }
+        // Managed block volumes are RAW and fully provisioned from the engine's point of view
+        disk.setActualSizeInBytes(disk.getSize());
         disk.setStorageIds(new ArrayList<>(Arrays.asList(getParameters().getStorageDomainId())));
 
         Guid storagePoolId = null;
