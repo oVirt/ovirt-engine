@@ -1171,6 +1171,8 @@ public interface CommonApplicationConstants extends Constants {
 
     String imageTransferFinalizingSuccess();
 
+    String imageTransferConverting();
+
     String imageTransferFinalizingFailure();
 
     String imageTransferFinalizingCleanup();

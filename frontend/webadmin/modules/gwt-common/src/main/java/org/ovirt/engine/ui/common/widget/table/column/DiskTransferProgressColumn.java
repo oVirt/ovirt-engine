@@ -31,6 +31,7 @@ public class DiskTransferProgressColumn extends AbstractProgressBarColumn<Disk> 
             case PAUSED_SYSTEM:
             case PAUSED_USER:
             case FINALIZING_SUCCESS:
+            case CONVERTING:
                 if (disk.getImageTransferBytesTotal() != null && disk.getImageTransferBytesTotal() > 0) {
                     return (int) (disk.getImageTransferBytesSent() * 100 / disk.getImageTransferBytesTotal());
                 }
@@ -94,6 +95,8 @@ public class DiskTransferProgressColumn extends AbstractProgressBarColumn<Disk> 
                     return constants.imageTransferCancelledUser();
                 case FINALIZING_SUCCESS:
                     return constants.imageTransferFinalizingSuccess();
+                case CONVERTING:
+                    return constants.imageTransferConverting();
                 case FINALIZING_FAILURE:
                     return constants.imageTransferFinalizingFailure();
                 case FINALIZING_CLEANUP:

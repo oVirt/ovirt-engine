@@ -1,7 +1,9 @@
 package org.ovirt.engine.ui.uicommonweb.models.storage;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.logging.Logger;
 
 import org.ovirt.engine.core.common.action.ActionParametersBase;
@@ -27,14 +29,17 @@ public class DownloadImageManager {
     public void startDownload(List<DiskImage> disks) {
         log.info("Start download for disks: " + Linq.getDiskAliases(disks)); //$NON-NLS-1$
 
-        List<ActionParametersBase> transferDiskImageParameters = new ArrayList<>(disks.size());
+        // Managed block storage disks are transferred by a different command, so a mixed
+        // selection is split into one batch per command.
+        Map<ActionType, List<ActionParametersBase>> parametersByActionType = new LinkedHashMap<>();
         for (DiskImage disk : disks) {
-            transferDiskImageParameters.add(DownloadImageHandler.createInitParams(disk));
+            parametersByActionType.computeIfAbsent(Linq.transferDiskImageActionType(disk), k -> new ArrayList<>())
+                    .add(DownloadImageHandler.createInitParams(disk));
         }
 
-        ActionType actionType = Linq.transferDiskImageActionType(disks.get(0));
-        Frontend.getInstance().runMultipleAction(actionType, transferDiskImageParameters,
-                getDownloadCallback(), true, true);
+        parametersByActionType.forEach((actionType, transferDiskImageParameters) ->
+                Frontend.getInstance().runMultipleAction(actionType, transferDiskImageParameters,
+                        getDownloadCallback(), true, true));
     }
 
     private IFrontendMultipleActionAsyncCallback getDownloadCallback() {

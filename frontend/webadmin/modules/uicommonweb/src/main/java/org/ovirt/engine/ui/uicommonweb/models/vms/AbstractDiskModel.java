@@ -6,7 +6,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
-import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
 import org.ovirt.engine.core.common.businessentities.ActionGroup;
@@ -62,7 +61,6 @@ import org.ovirt.engine.ui.uicompat.IFrontendActionAsyncCallback;
 import org.ovirt.engine.ui.uicompat.UIConstants;
 
 public abstract class AbstractDiskModel extends DiskModel {
-    private static final Logger log = Logger.getLogger(AbstractDiskModel.class.getName());
     protected static final UIConstants constants = ConstantsManager.getInstance().getConstants();
 
     private EntityModel<Boolean> isWipeAfterDelete;
@@ -369,6 +367,14 @@ public abstract class AbstractDiskModel extends DiskModel {
         updateDatacenters();
     }
 
+    /**
+     * Whether managed block storage domains are offered for an IMAGE disk. Only disk upload supports this,
+     * other flows create managed block disks through the MANAGED_BLOCK_STORAGE disk type.
+     */
+    protected boolean isManagedBlockDomainAllowedForImageDisk() {
+        return false;
+    }
+
     protected void updateStorageDomains(final StoragePool datacenter) {
         AsyncDataProvider.getInstance().getPermittedStorageDomainsByStoragePoolId(new AsyncQuery<>(storageDomains -> {
             Predicate<StorageDomain> domainByDiskType;
@@ -376,12 +382,10 @@ public abstract class AbstractDiskModel extends DiskModel {
                 case IMAGE:
                     domainByDiskType = d -> d.getStorageDomainType().isDataDomain()
                         || d.getStorageDomainType().isKubevirtDomain()
-                        || d.getStorageType().isManagedBlockStorage();
-                    log.fine("AbstractDiskModel.updateStorageDomains: IMAGE disk type, including Data/KubeVirt/ManagedBlock domains"); //$NON-NLS-1$
+                        || isManagedBlockDomainAllowedForImageDisk() && d.getStorageType().isManagedBlockStorage();
                     break;
                 case MANAGED_BLOCK_STORAGE:
                     domainByDiskType = d -> d.getStorageType().isManagedBlockStorage();
-                    log.fine("AbstractDiskModel.updateStorageDomains: MANAGED_BLOCK_STORAGE disk type, MBS domains only"); //$NON-NLS-1$
                     break;
                 default:
                     domainByDiskType = s -> true;
@@ -394,9 +398,6 @@ public abstract class AbstractDiskModel extends DiskModel {
                             .filter(d -> d.getStatus() == StorageDomainStatus.Active)
                             .sorted(new NameableComparator())
                             .collect(Collectors.toList());
-
-            long mbsCount = filteredStorageDomains.stream().filter(d -> d.getStorageType().isManagedBlockStorage()).count();
-            log.info("AbstractDiskModel.updateStorageDomains: dc=" + datacenter.getName() + ", total=" + filteredStorageDomains.size() + ", managedBlock=" + mbsCount); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
             StorageDomain storage = Linq.firstOrNull(filteredStorageDomains);
             getStorageDomain().setItems(filteredStorageDomains, storage);

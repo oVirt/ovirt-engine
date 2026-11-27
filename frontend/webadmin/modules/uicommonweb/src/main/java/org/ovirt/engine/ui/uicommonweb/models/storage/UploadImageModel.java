@@ -174,6 +174,11 @@ public class UploadImageModel extends Model implements ICommandTarget {
                 private final boolean isChangeable = limitToStorageDomainId == null;
 
                 @Override
+                protected boolean isManagedBlockDomainAllowedForImageDisk() {
+                    return true;
+                }
+
+                @Override
                 public void initialize() {
                     super.initialize();
 
@@ -442,7 +447,7 @@ public class UploadImageModel extends Model implements ICommandTarget {
                     && getImageInfoModel().validate(storageFormatType, imageInfoModel.getActualSize(), isManagedBlockDomain);
 
             // Browser sends file bytes as-is; no client-side conversion. Both raw and qcow2 are supported for MBS:
-            // the file is written as-is to the volume (qcow2 stays qcow2, visible as such with qemu-img info).
+            // a qcow2 file is written to a temporary volume and converted to RAW by the backend after the upload.
 
             getInvalidityReasons().addAll(getImagePath().getInvalidityReasons());
             getInvalidityReasons().addAll(getImageInfoModel().getInvalidityReasons());
@@ -492,6 +497,13 @@ public class UploadImageModel extends Model implements ICommandTarget {
                 }));
     }
 
+    private boolean isManagedBlockUpload() {
+        StorageDomain selectedSd = getDiskModel().getStorageDomain().getSelectedItem();
+        return diskModel.getDiskStorageType().getEntity() == DiskStorageType.IMAGE
+                && selectedSd != null
+                && selectedSd.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE;
+    }
+
     private TransferDiskImageParameters createInitParams() {
         Disk newDisk = diskModel.getDisk();
         AddDiskParameters diskParameters = new AddDiskParameters(newDisk);
@@ -500,7 +512,6 @@ public class UploadImageModel extends Model implements ICommandTarget {
             StorageDomain selectedSd = getDiskModel().getStorageDomain().getSelectedItem();
             diskParameters.setStorageDomainId(selectedSd.getId());
             if (selectedSd.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE) {
-                log.info("UploadImageModel.createInitParams: upload target is Managed Block Storage domain id=" + selectedSd.getId() + " name=" + selectedSd.getName()); //$NON-NLS-1$ //$NON-NLS-2$
                 if (newDisk instanceof DiskImage) {
                     DiskImage diskImage = (DiskImage) newDisk;
                     diskImage.setDiskProfileId(null);
@@ -516,36 +527,12 @@ public class UploadImageModel extends Model implements ICommandTarget {
                 diskParameters.getStorageDomainId(),
                 diskParameters);
         parameters.setTransferSize(imageInfoModel.getActualSize());
-        VolumeFormat sourceFormat = imageInfoModel.getFormat();
-        VolumeFormat destFormat;
-        if (diskModel.getDiskStorageType().getEntity() == DiskStorageType.IMAGE) {
-            StorageDomain selectedSd = getDiskModel().getStorageDomain().getSelectedItem();
-            if (selectedSd != null && selectedSd.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE) {
-                // MBS: disk is always RAW (AddManagedBlockStorageDiskCommand overwrites). Use RAW so
-                // needsConversionAfterUpload() is correct: raw upload -> no conversion; qcow2 upload -> convert to raw.
-                destFormat = VolumeFormat.RAW;
-            } else {
-                destFormat = newDisk instanceof DiskImage
-                        ? ((DiskImage) newDisk).getVolumeFormat()
-                        : sourceFormat;
-            }
+        if (isManagedBlockUpload()) {
+            // MBS disks are always RAW: a qcow2 upload is converted to RAW by the backend after the transfer.
+            parameters.setSourceVolumeFormat(imageInfoModel.getFormat());
+            parameters.setVolumeFormat(VolumeFormat.RAW);
         } else {
-            destFormat = newDisk instanceof DiskImage
-                    ? ((DiskImage) newDisk).getVolumeFormat()
-                    : sourceFormat;
-        }
-        parameters.setSourceVolumeFormat(sourceFormat);
-        parameters.setVolumeFormat(destFormat);
-        // When browser upload and source format != destination: create disk in source format (upload volume),
-        // then backend converts to destination format and replaces the volume.
-        if (diskModel.getDiskStorageType().getEntity() == DiskStorageType.IMAGE
-                && sourceFormat != null && destFormat != null && !sourceFormat.equals(destFormat)) {
-            StorageDomain sd = getDiskModel().getStorageDomain().getSelectedItem();
-            if (sd == null || sd.getStorageType() != StorageType.MANAGED_BLOCK_STORAGE) {
-                if (newDisk instanceof DiskImage) {
-                    ((DiskImage) newDisk).setVolumeFormat(sourceFormat);
-                }
-            }
+            parameters.setVolumeFormat(imageInfoModel.getFormat());
         }
         parameters.setVdsId(getDiskModel().getHost().getSelectedItem().getId());
         parameters.setTransferClientType(TransferClientType.TRANSFER_VIA_BROWSER);
