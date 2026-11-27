@@ -458,7 +458,7 @@ public class AddDiskCommand<T extends AddDiskParameters> extends AbstractDiskVmC
         switch (getParameters().getDiskInfo().getDiskStorageType()) {
             case IMAGE:
             case KUBERNETES:
-                if (getStorageDomain() != null && StorageType.MANAGED_BLOCK_STORAGE.equals(getStorageDomain().getStorageType())) {
+                if (isManagedBlockStorageDomain()) {
                     createManagedBlockStorageDisk();
                 } else {
                     createDiskBasedOnImage();
@@ -756,12 +756,17 @@ public class AddDiskCommand<T extends AddDiskParameters> extends AbstractDiskVmC
         }
     }
 
+    private boolean isManagedBlockStorageDomain() {
+        return getStorageDomain() != null && StorageType.MANAGED_BLOCK_STORAGE.equals(getStorageDomain().getStorageType());
+    }
+
     @Override
     protected ActionType getChildActionType() {
         switch (getParameters().getDiskInfo().getDiskStorageType()) {
             case IMAGE:
             case KUBERNETES:
-                return ActionType.AddImageFromScratch;
+                // An uploaded image disk on managed block storage is created by AddManagedBlockStorageDisk
+                return isManagedBlockStorageDomain() ? ActionType.AddManagedBlockStorageDisk : ActionType.AddImageFromScratch;
             case CINDER:
                 return ActionType.AddCinderDisk;
             case MANAGED_BLOCK_STORAGE:

@@ -40,6 +40,7 @@ import org.ovirt.engine.core.bll.validator.QuotaValidator;
 import org.ovirt.engine.core.bll.validator.storage.DiskValidator;
 import org.ovirt.engine.core.bll.validator.storage.DiskVmElementValidator;
 import org.ovirt.engine.core.bll.validator.storage.StorageDomainValidator;
+import org.ovirt.engine.core.common.action.ActionType;
 import org.ovirt.engine.core.common.action.AddDiskParameters;
 import org.ovirt.engine.core.common.businessentities.StorageDomain;
 import org.ovirt.engine.core.common.businessentities.StorageDomainStatus;
@@ -155,6 +156,24 @@ public class AddDiskCommandTest extends BaseCommandTest {
         mockEntities(storageId);
         mockVm();
         ValidateTestUtils.runAndAssertValidateSuccess(command);
+    }
+
+    @Test
+    public void testImageDiskChildActionType() {
+        Guid storageId = Guid.newGuid();
+        initializeCommand(storageId);
+        mockStorageDomain(storageId, StorageType.NFS);
+
+        assertEquals(ActionType.AddImageFromScratch, command.getChildActionType());
+    }
+
+    @Test
+    public void testImageDiskOnManagedBlockStorageChildActionType() {
+        Guid storageId = Guid.newGuid();
+        initializeCommand(storageId);
+        mockStorageDomain(storageId, StorageType.MANAGED_BLOCK_STORAGE);
+
+        assertEquals(ActionType.AddManagedBlockStorageDisk, command.getChildActionType());
     }
 
     @Test
