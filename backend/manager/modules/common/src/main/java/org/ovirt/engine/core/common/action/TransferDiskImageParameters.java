@@ -29,10 +29,13 @@ public class TransferDiskImageParameters extends ImagesActionsParametersBase {
     // Transfer only specified image data instead of entire image chain.
     private boolean shallow;
 
-    // For browser upload when source format != destination: copy task and new image/volume ids.
-    private Guid copyTaskId;
-    private Guid convertedImageId;
+    // Managed block storage upload conversion: the uploaded volume and the volume it is converted into.
+    private Guid uploadVolumeId;
     private Guid convertedVolumeId;
+    // Progress of the conversion cleanup, so that a failed step can be retried on the next poll.
+    private boolean conversionFailed;
+    private boolean uploadVolumeRemoved;
+    private int conversionCleanupAttempts;
 
     public TransferDiskImageParameters() { }
 
@@ -161,20 +164,12 @@ public class TransferDiskImageParameters extends ImagesActionsParametersBase {
         this.shallow = shallow;
     }
 
-    public Guid getCopyTaskId() {
-        return copyTaskId;
+    public Guid getUploadVolumeId() {
+        return uploadVolumeId;
     }
 
-    public void setCopyTaskId(Guid copyTaskId) {
-        this.copyTaskId = copyTaskId;
-    }
-
-    public Guid getConvertedImageId() {
-        return convertedImageId;
-    }
-
-    public void setConvertedImageId(Guid convertedImageId) {
-        this.convertedImageId = convertedImageId;
+    public void setUploadVolumeId(Guid uploadVolumeId) {
+        this.uploadVolumeId = uploadVolumeId;
     }
 
     public Guid getConvertedVolumeId() {
@@ -183,5 +178,29 @@ public class TransferDiskImageParameters extends ImagesActionsParametersBase {
 
     public void setConvertedVolumeId(Guid convertedVolumeId) {
         this.convertedVolumeId = convertedVolumeId;
+    }
+
+    public boolean isConversionFailed() {
+        return conversionFailed;
+    }
+
+    public void setConversionFailed(boolean conversionFailed) {
+        this.conversionFailed = conversionFailed;
+    }
+
+    public boolean isUploadVolumeRemoved() {
+        return uploadVolumeRemoved;
+    }
+
+    public void setUploadVolumeRemoved(boolean uploadVolumeRemoved) {
+        this.uploadVolumeRemoved = uploadVolumeRemoved;
+    }
+
+    public int getConversionCleanupAttempts() {
+        return conversionCleanupAttempts;
+    }
+
+    public void setConversionCleanupAttempts(int conversionCleanupAttempts) {
+        this.conversionCleanupAttempts = conversionCleanupAttempts;
     }
 }

@@ -29,6 +29,7 @@ import org.ovirt.engine.core.common.businessentities.storage.ImageTransfer;
 import org.ovirt.engine.core.common.businessentities.storage.ImageTransferPhase;
 import org.ovirt.engine.core.common.businessentities.storage.ManagedBlockStorage;
 import org.ovirt.engine.core.common.businessentities.storage.ManagedBlockStorageDisk;
+import org.ovirt.engine.core.common.businessentities.storage.TransferType;
 import org.ovirt.engine.core.common.businessentities.storage.VolumeFormat;
 import org.ovirt.engine.core.common.errors.EngineError;
 import org.ovirt.engine.core.common.errors.EngineException;
@@ -37,12 +38,15 @@ import org.ovirt.engine.core.common.utils.SizeConverter;
 import org.ovirt.engine.core.common.utils.managedblock.ManagedBlockCommandParameters;
 import org.ovirt.engine.core.common.utils.managedblock.ManagedBlockExecutor;
 import org.ovirt.engine.core.common.utils.managedblock.ManagedBlockExecutor.ManagedBlockCommand;
+import org.ovirt.engine.core.common.utils.managedblock.ManagedBlockReturnValue;
 import org.ovirt.engine.core.common.vdscommands.AttachManagedBlockStorageVolumeVDSCommandParameters;
 import org.ovirt.engine.core.common.vdscommands.ConvertManagedBlockVolumeVDSCommandParameters;
 import org.ovirt.engine.core.common.vdscommands.VDSCommandType;
 import org.ovirt.engine.core.common.vdscommands.VDSReturnValue;
 import org.ovirt.engine.core.compat.CommandStatus;
 import org.ovirt.engine.core.compat.Guid;
+import org.ovirt.engine.core.dao.DiskImageDynamicDao;
+import org.ovirt.engine.core.dao.ImageStorageDomainMapDao;
 import org.ovirt.engine.core.dao.ManagedBlockStorageDao;
 import org.ovirt.engine.core.utils.JsonHelper;
 import org.ovirt.engine.core.utils.transaction.TransactionSupport;
@@ -51,10 +55,17 @@ import org.ovirt.engine.core.utils.transaction.TransactionSupport;
 public class MbsTransferDiskImageCommand<T extends TransferDiskImageParameters>
         extends TransferDiskImageCommand<T> {
 
+    // The callback polls every 1-10 seconds, so this gives the storage about a minute to recover.
+    private static final int MAX_CONVERSION_CLEANUP_ATTEMPTS = 10;
+
     @Inject
     private ManagedBlockStorageDao managedBlockStorageDao;
     @Inject
     private ManagedBlockExecutor managedBlockExecutor;
+    @Inject
+    private ImageStorageDomainMapDao imageStorageDomainMapDao;
+    @Inject
+    private DiskImageDynamicDao diskImageDynamicDao;
 
     public MbsTransferDiskImageCommand(T parameters, CommandContext cmdContext) {
         super(parameters, cmdContext);
@@ -129,78 +140,74 @@ public class MbsTransferDiskImageCommand<T extends TransferDiskImageParameters>
 
     @Override
     protected boolean needsConversionAfterUpload() {
-        if (super.needsConversionAfterUpload()) {
-            return true;
-        }
-        if (getParameters().getSourceVolumeFormat() == null
-                && VolumeFormat.COW.equals(getParameters().getVolumeFormat())) {
-            log.debug("needsConversionAfterUpload: true (MBS qcow2 upload)");
-            return true;
-        }
-        return false;
-    }
-
-    @Override
-    protected boolean connectManagedBlockVolumeBeforeNbd() {
-        return connectAndAttachManagedBlockVolumeForTransfer();
-    }
-
-    @Override
-    protected void detachManagedBlockVolumeWhenSessionStops(ImageTransfer entity) {
-        if (!needsConversionAfterUpload() && entity.getDiskId() != null) {
-            detachManagedBlockVolumeFromHost(entity);
-            disconnectManagedBlockVolumeForTransfer(entity);
-        }
-    }
-
-    @Override
-    protected ManagedBlockUploadConversionResult startManagedBlockUploadConversion(StateContext context) {
-        return startMbsUploadConversion(context) ? ManagedBlockUploadConversionResult.STARTED
-                : ManagedBlockUploadConversionResult.FAILED;
-    }
-
-    @Override
-    protected boolean handleManagedBlockConverting(StateContext context) {
-        if (getParameters().getConvertedVolumeId() == null) {
+        if (getParameters().getTransferType() != TransferType.Upload) {
             return false;
         }
-        Guid sdId = getStorageDomainId();
-        Guid srcVolId = getDiskImage().getImageId();
+        VolumeFormat srcFmt = getParameters().getSourceVolumeFormat();
+        VolumeFormat dstFmt = getParameters().getVolumeFormat();
+        if (srcFmt != null) {
+            return dstFmt != null && srcFmt != dstFmt;
+        }
+        // REST/SDK uploads do not set a source format: a qcow2 upload still has to end up as RAW.
+        return dstFmt == VolumeFormat.COW;
+    }
+
+    @Override
+    protected boolean startUploadConversion(StateContext context) {
+        return startMbsUploadConversion(context.entity.getVdsId());
+    }
+
+    @Override
+    protected boolean handleConvertingPhase(StateContext context) {
         Guid dstVolId = getParameters().getConvertedVolumeId();
+        if (dstVolId == null) {
+            return false;
+        }
+
+        if (dstVolId.equals(getDiskImage().getImageId())) {
+            // The image swap was already committed (on an earlier pass whose cleanup has to be
+            // retried, or before an engine restart), only the cleanup and the completion are left.
+            completeMbsConversion(context);
+            return true;
+        }
+
+        if (getParameters().isConversionFailed()) {
+            // An earlier pass failed the conversion but could not remove the converted volume yet.
+            failMbsConversion(context);
+            return true;
+        }
+
+        Guid srcVolId = getParameters().getUploadVolumeId();
+        VDS vds = vdsDao.get(context.entity.getVdsId());
+        if (vds == null) {
+            log.error("Host not found for MBS conversion of transfer '{}'", getCommandId());
+            failMbsConversion(context);
+            return true;
+        }
+
         VolumeFormat srcFmt = getParameters().getSourceVolumeFormat() != null
                 ? getParameters().getSourceVolumeFormat()
                 : getParameters().getVolumeFormat();
-        VolumeFormat dstFmt = getParameters().getSourceVolumeFormat() != null
-                && getParameters().getVolumeFormat() != null
-                ? getParameters().getVolumeFormat()
-                : VolumeFormat.RAW;
         String srcFormat = srcFmt == VolumeFormat.COW ? "qcow2" : "raw";
-        String dstFormat = dstFmt == VolumeFormat.COW ? "qcow2" : "raw";
-
-        VDS vds = vdsDao.get(context.entity.getVdsId());
-        if (vds == null) {
-            log.error("Host not found for MBS conversion");
-            updateEntityPhase(ImageTransferPhase.FINALIZING_FAILURE);
-            setCommandStatus(CommandStatus.FAILED);
-            return true;
-        }
         try {
             ConvertManagedBlockVolumeVDSCommandParameters convertParams =
-                    new ConvertManagedBlockVolumeVDSCommandParameters(vds, sdId, srcVolId, dstVolId, srcFormat, dstFormat);
+                    new ConvertManagedBlockVolumeVDSCommandParameters(vds, getStorageDomainId(), srcVolId, dstVolId,
+                            srcFormat, "raw");
             VDSReturnValue vdsReturnValue = runVdsCommand(VDSCommandType.ConvertManagedBlockVolume, convertParams);
             if (!vdsReturnValue.getSucceeded()) {
                 log.error("ConvertManagedBlockVolume failed for transfer '{}': {}", getCommandId(), vdsReturnValue.getVdsError());
-                updateEntityPhase(ImageTransferPhase.FINALIZING_FAILURE);
-                setCommandStatus(CommandStatus.FAILED);
+                failMbsConversion(context);
                 return true;
             }
-            log.info("MBS upload conversion completed for transfer '{}', finishing", getCommandId());
-            finishMbsUploadConversion(context);
+            log.info("MBS upload conversion completed for transfer '{}', replacing volume {} with {}",
+                    getCommandId(), srcVolId, dstVolId);
+            replaceUploadVolume(srcVolId, dstVolId);
         } catch (Exception e) {
             log.error("Failed MBS conversion for transfer '{}': {}", getCommandId(), e);
-            updateEntityPhase(ImageTransferPhase.FINALIZING_FAILURE);
-            setCommandStatus(CommandStatus.FAILED);
+            failMbsConversion(context);
+            return true;
         }
+        completeMbsConversion(context);
         return true;
     }
 
@@ -214,66 +221,13 @@ public class MbsTransferDiskImageCommand<T extends TransferDiskImageParameters>
         return true;
     }
 
-    private boolean connectAndAttachManagedBlockVolumeForTransfer() {
-        DiskImage disk = getDiskImage();
-        if (!(disk instanceof ManagedBlockStorageDisk)) {
-            return true;
-        }
-        ManagedBlockStorageDisk mbsDisk = (ManagedBlockStorageDisk) disk;
-        Guid storageDomainId = mbsDisk.getStorageIds().isEmpty() ? getStorageDomainId() : mbsDisk.getStorageIds().get(0);
-
-        ActionReturnValue connectResult = connectManagedBlockStorageDeviceForTransfer(mbsDisk, storageDomainId);
-        if (!connectResult.getSucceeded()) {
-            log.error("Failed to connect managed block volume for image transfer '{}': {}",
-                    getCommandId(), connectResult.getFault());
-            updateEntityPhaseToStoppedBySystem(
-                    org.ovirt.engine.core.common.AuditLogType.TRANSFER_IMAGE_STOPPED_BY_SYSTEM_FAILED_TO_CREATE_TICKET);
-            return false;
-        }
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> connectionInfo = (Map<String, Object>) connectResult.getActionReturnValue();
-        if (connectionInfo != null && !attachManagedBlockVolumeToHostForTransfer(mbsDisk, storageDomainId, connectionInfo)) {
-            return false;
-        }
-        return true;
-    }
-
-    private ActionReturnValue connectManagedBlockStorageDeviceForTransfer(ManagedBlockStorageDisk mbsDisk,
-            Guid storageDomainId) {
-        ConnectManagedBlockStorageDeviceCommandParameters connectParams =
-                new ConnectManagedBlockStorageDeviceCommandParameters(storageDomainId,
-                        getVds().getConnectorInfo(),
-                        mbsDisk.getImageId());
-        return runInternalAction(ActionType.ConnectManagedBlockStorageDevice, connectParams);
-    }
-
-    private boolean attachManagedBlockVolumeToHostForTransfer(ManagedBlockStorageDisk mbsDisk,
-            Guid storageDomainId,
-            Map<String, Object> connectionInfo) {
-        AttachManagedBlockStorageVolumeVDSCommandParameters attachParams =
-                new AttachManagedBlockStorageVolumeVDSCommandParameters(getVds(),
-                        connectionInfo,
-                        storageDomainId);
-        attachParams.setVolumeId(mbsDisk.getImageId());
-        VDSReturnValue attachResult = runVdsCommand(VDSCommandType.AttachManagedBlockStorageVolume, attachParams);
-        if (!attachResult.getSucceeded()) {
-            log.error("Failed to attach managed block volume to host for image transfer '{}': {}",
-                    getCommandId(), attachResult.getVdsError());
-            updateEntityPhaseToStoppedBySystem(
-                    org.ovirt.engine.core.common.AuditLogType.TRANSFER_IMAGE_STOPPED_BY_SYSTEM_FAILED_TO_CREATE_TICKET);
-            return false;
-        }
-        return true;
-    }
-
     private enum MbsConversionStartProgress {
         VOLUME_CREATED,
         CONNECTED_ON_HOST,
         ATTACHED_ON_HOST
     }
 
-    private boolean startMbsUploadConversion(StateContext context) {
+    boolean startMbsUploadConversion(Guid vdsId) {
         Guid sdId = getStorageDomainId();
         Guid dstVolId = Guid.newGuid();
         ManagedBlockStorage managedBlockStorage = managedBlockStorageDao.get(sdId);
@@ -290,7 +244,7 @@ public class MbsTransferDiskImageCommand<T extends TransferDiskImageParameters>
             return false;
         }
 
-        VDS vds = vdsDao.get(context.entity.getVdsId());
+        VDS vds = vdsDao.get(vdsId);
         if (vds == null || vds.getConnectorInfo() == null) {
             log.error("Host or connector info missing for MBS conversion");
             cleanupOrphanMbsConversionVolume(managedBlockStorage, sdId, vds, dstVolId, null,
@@ -309,7 +263,7 @@ public class MbsTransferDiskImageCommand<T extends TransferDiskImageParameters>
         if (connectionInfo == null) {
             log.error("No connection info returned for MBS conversion");
             cleanupOrphanMbsConversionVolume(managedBlockStorage, sdId, vds, dstVolId, null,
-                    MbsConversionStartProgress.VOLUME_CREATED);
+                    MbsConversionStartProgress.CONNECTED_ON_HOST);
             return false;
         }
 
@@ -321,6 +275,7 @@ public class MbsTransferDiskImageCommand<T extends TransferDiskImageParameters>
         }
 
         try {
+            getParameters().setUploadVolumeId(getDiskImage().getImageId());
             getParameters().setConvertedVolumeId(dstVolId);
             persistCommand(getParameters().getParentCommand(), true);
             log.info("Started MBS upload conversion for transfer '{}': convertedVolumeId={}",
@@ -411,93 +366,135 @@ public class MbsTransferDiskImageCommand<T extends TransferDiskImageParameters>
     }
 
     /**
-     * Finish MBS conversion keeping base_disks.disk_id stable.
+     * Points the disk at the converted volume, keeping base_disks.disk_id stable.
      *
-     * The upload creates a volume whose UUID becomes disk_id. Conversion creates a
-     * second volume (newVolId). Instead of creating a new base_disks row and
-     * repointing every referencing table, we keep disk_id unchanged and only swap
-     * the images row — exactly what finishUploadConversion does for non-MBS.
+     * DB invariant before: images.image_group_id = diskId, images.image_guid = srcVolId
+     * DB invariant after:  images.image_group_id = diskId, images.image_guid = dstVolId
      *
-     * DB invariant before: images.image_group_id = diskId, images.image_guid = oldImageId
-     * DB invariant after:  images.image_group_id = diskId, images.image_guid = newVolId
-     * base_disks.disk_id = diskId throughout — no repoint needed.
+     * Only the DB is changed here; the uploaded volume is removed from storage after this
+     * commits, so a failure at any point leaves the disk pointing at an existing volume.
      */
-    private void finishMbsUploadConversion(StateContext context) {
-        final Guid diskId = getParameters().getImageGroupID(); // stable — does NOT change
-        final Guid oldImageId = getDiskImage().getImageId(); // upload volume UUID
-        final Guid newVolId = getParameters().getConvertedVolumeId(); // converted volume UUID
-        final Guid sdId = getStorageDomainId();
-        final DiskImage currentImage = getDiskImage();
-
-        VDS vds = vdsDao.get(context.entity.getVdsId());
-        if (vds == null) {
-            log.error("Host not found for MBS conversion finish");
-            setCommandStatus(CommandStatus.FAILED);
-            return;
-        }
-        log.info("Finishing MBS upload conversion for transfer '{}': vol {} -> {} (disk={} stable)",
-                getCommandId(), oldImageId, newVolId, diskId);
-
-        ManagedBlockStorage mbs = managedBlockStorageDao.get(sdId);
-
-        mbsTryDetach(vds, sdId, oldImageId);
-        mbsTryDisconnect(mbs, oldImageId);
-        mbsTryDelete(mbs, oldImageId);
+    private void replaceUploadVolume(Guid srcVolId, Guid dstVolId) {
+        DiskImage currentImage = getDiskImage();
+        DiskImage convertedImage = DiskImage.copyOf(currentImage);
+        convertedImage.setImageId(dstVolId);
+        convertedImage.setVolumeFormat(VolumeFormat.RAW);
+        convertedImage.setActive(true);
+        convertedImage.setParentId(Guid.Empty);
+        convertedImage.setImageTemplateId(Guid.Empty);
 
         TransactionSupport.executeInNewTransaction(() -> {
-            imageStorageDomainMapDao.remove(oldImageId);
-            diskImageDynamicDao.remove(oldImageId);
-            imageDao.remove(oldImageId);
+            imageStorageDomainMapDao.remove(srcVolId);
+            diskImageDynamicDao.remove(srcVolId);
+            imageDao.remove(srcVolId);
 
-            DiskImage finishedImage = buildConversionFinishImage(diskId, newVolId, currentImage);
-            imagesHandler.saveImage(finishedImage); // images: image_group_id=diskId, image_guid=newVolId
-            baseDiskDao.update(new ManagedBlockStorageDisk(finishedImage)); // update format in-place
-
+            imagesHandler.saveImage(convertedImage);
             DiskImageDynamic dynamic = new DiskImageDynamic();
-            dynamic.setId(newVolId);
-            dynamic.setActualSize(currentImage.getActualSizeInBytes());
+            dynamic.setId(dstVolId);
+            dynamic.setActualSize(convertedImage.getSize());
             diskImageDynamicDao.save(dynamic);
             return null;
         });
 
-        setImageId(newVolId); // update images-layer ref; diskId is unchanged
-
-        // Storage: detach/disconnect the converted volume (still attached from conversion).
-        detachAndDisconnectMbsVolume(vds, newVolId, sdId, mbs);
-
-        completeMbsConversionSuccess(context);
+        setImageId(dstVolId);
     }
 
     /**
-     * Build the DiskImage for the conversion result.
-     * diskId  = stable disk entity UUID (base_disks.disk_id = images.image_group_id) — unchanged.
-     * imageId = new converted volume UUID  (images.image_guid).
+     * Runs after the DB points at the converted volume: releases both volumes on the host and
+     * deletes the uploaded one. A failed step keeps the transfer in CONVERTING so that it is
+     * retried on the next poll. Once the retries are exhausted the transfer still succeeds, as
+     * the disk is not affected, and the uploaded volume is reported for manual removal.
      */
-    private DiskImage buildConversionFinishImage(Guid diskId, Guid imageId, DiskImage src) {
-        VolumeFormat destFormat = getParameters().getVolumeFormat() != null
-                && getParameters().getSourceVolumeFormat() != null
-                ? getParameters().getVolumeFormat()
-                : VolumeFormat.RAW;
-        DiskImage img = new DiskImage();
-        img.setId(diskId); // stable — images.image_group_id
-        img.setImageId(imageId); // new volume — images.image_guid
-        img.setVolumeFormat(destFormat);
-        img.setVolumeType(src.getVolumeType());
-        img.setSize(src.getSize());
-        img.setDiskAlias(src.getDiskAlias());
-        img.setDiskDescription(src.getDiskDescription());
-        img.setStorageIds(src.getStorageIds());
-        img.setStoragePoolId(src.getStoragePoolId());
-        img.setActive(true);
-        img.setParentId(Guid.Empty);
-        img.setImageTemplateId(Guid.Empty);
-        img.setQuotaId(src.getQuotaId());
-        img.setDiskProfileId(src.getDiskProfileId());
-        img.setWipeAfterDelete(src.isWipeAfterDelete());
-        if (VolumeFormat.COW.equals(getParameters().getVolumeFormat())) {
-            img.setBackup(src.getBackup());
+    private void completeMbsConversion(StateContext context) {
+        Guid sdId = getStorageDomainId();
+        ManagedBlockStorage mbs = managedBlockStorageDao.get(sdId);
+        VDS vds = vdsDao.get(context.entity.getVdsId());
+        Guid srcVolId = getParameters().getUploadVolumeId();
+
+        boolean cleanedUp = releaseVolume(vds, mbs, sdId, getParameters().getConvertedVolumeId());
+        if (!getParameters().isUploadVolumeRemoved()) {
+            if (removeVolume(vds, mbs, sdId, srcVolId)) {
+                getParameters().setUploadVolumeRemoved(true);
+                persistCommand(getParameters().getParentCommand(), true);
+            } else {
+                cleanedUp = false;
+            }
         }
-        return img;
+
+        if (!cleanedUp) {
+            if (retryConversionCleanup()) {
+                return;
+            }
+            log.error("Failed to clean up after the conversion of transfer '{}', the uploaded volume '{}' "
+                    + "may have to be removed manually from storage domain '{}'", getCommandId(), srcVolId, sdId);
+        }
+
+        setImageStatus(ImageStatus.OK);
+        setAuditLogTypeFromPhase(ImageTransferPhase.FINISHED_SUCCESS);
+        setCommandStatus(CommandStatus.SUCCEEDED);
+    }
+
+    /**
+     * Fails the conversion before the DB was switched to the converted volume. The converted
+     * volume is removed here, retried on the next poll if that fails; the uploaded volume and
+     * the disk are cleaned up by the regular transfer failure flow.
+     */
+    private void failMbsConversion(StateContext context) {
+        if (!getParameters().isConversionFailed()) {
+            getParameters().setConversionFailed(true);
+            persistCommand(getParameters().getParentCommand(), true);
+        }
+
+        Guid dstVolId = getParameters().getConvertedVolumeId();
+        if (dstVolId != null) {
+            Guid sdId = getStorageDomainId();
+            ManagedBlockStorage mbs = managedBlockStorageDao.get(sdId);
+            VDS vds = vdsDao.get(context.entity.getVdsId());
+            if (removeVolume(vds, mbs, sdId, dstVolId)) {
+                getParameters().setConvertedVolumeId(null);
+                persistCommand(getParameters().getParentCommand(), true);
+            } else if (retryConversionCleanup()) {
+                return;
+            } else {
+                log.error("Failed to delete converted volume '{}' of failed transfer '{}', "
+                        + "it has to be removed manually from storage domain '{}'", dstVolId, getCommandId(), sdId);
+            }
+        }
+        updateEntityPhase(ImageTransferPhase.FINALIZING_FAILURE);
+    }
+
+    /**
+     * Counts a failed cleanup attempt.
+     *
+     * @return true if the transfer should stay in CONVERTING and retry the cleanup on the next poll
+     */
+    private boolean retryConversionCleanup() {
+        int attempts = getParameters().getConversionCleanupAttempts() + 1;
+        getParameters().setConversionCleanupAttempts(attempts);
+        persistCommand(getParameters().getParentCommand(), true);
+        if (attempts < MAX_CONVERSION_CLEANUP_ATTEMPTS) {
+            log.warn("Cleanup after the conversion of transfer '{}' failed, retrying (attempt {}/{})",
+                    getCommandId(), attempts, MAX_CONVERSION_CLEANUP_ATTEMPTS);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Detaches the volume from the host and disconnects it, both steps are idempotent.
+     */
+    private boolean releaseVolume(VDS vds, ManagedBlockStorage mbs, Guid sdId, Guid volId) {
+        if (vds != null && !mbsTryDetach(vds, sdId, volId)) {
+            return false;
+        }
+        return mbsTryDisconnect(mbs, volId);
+    }
+
+    private boolean removeVolume(VDS vds, ManagedBlockStorage mbs, Guid sdId, Guid volId) {
+        if (volId == null) {
+            return true;
+        }
+        return releaseVolume(vds, mbs, sdId, volId) && mbsTryDelete(mbs, volId);
     }
 
     private ManagedBlockCommandParameters buildMbsParams(ManagedBlockStorage mbs, Guid volId)
@@ -508,57 +505,47 @@ public class MbsTransferDiskImageCommand<T extends TransferDiskImageParameters>
                 getCorrelationId());
     }
 
-    private void mbsTryDetach(VDS vds, Guid sdId, Guid volId) {
+    private boolean mbsTryDetach(VDS vds, Guid sdId, Guid volId) {
         try {
             AttachManagedBlockStorageVolumeVDSCommandParameters params =
                     new AttachManagedBlockStorageVolumeVDSCommandParameters(vds);
             params.setVolumeId(volId);
             params.setStorageDomainId(sdId);
-            runVdsCommand(VDSCommandType.DetachManagedBlockStorageVolume, params);
+            VDSReturnValue returnValue = runVdsCommand(VDSCommandType.DetachManagedBlockStorageVolume, params);
+            if (!returnValue.getSucceeded()) {
+                log.warn("Detach volume '{}' failed: {}", volId, returnValue.getVdsError());
+                return false;
+            }
+            return true;
         } catch (Exception e) {
             log.warn("Detach volume '{}' failed: {}", volId, e);
+            return false;
         }
     }
 
-    private void mbsTryDisconnect(ManagedBlockStorage mbs, Guid volId) {
+    private boolean mbsTryDisconnect(ManagedBlockStorage mbs, Guid volId) {
+        return mbsTryRun(mbs, ManagedBlockCommand.DISCONNECT_VOLUME, volId);
+    }
+
+    private boolean mbsTryDelete(ManagedBlockStorage mbs, Guid volId) {
+        return mbsTryRun(mbs, ManagedBlockCommand.DELETE_VOLUME, volId);
+    }
+
+    private boolean mbsTryRun(ManagedBlockStorage mbs, ManagedBlockCommand command, Guid volId) {
         if (mbs == null) {
-            return;
+            return false;
         }
         try {
-            managedBlockExecutor.runCommand(ManagedBlockCommand.DISCONNECT_VOLUME,
-                    buildMbsParams(mbs, volId));
+            ManagedBlockReturnValue returnValue = managedBlockExecutor.runCommand(command, buildMbsParams(mbs, volId));
+            if (returnValue == null || !returnValue.getSucceed()) {
+                log.warn("Managed block {} for '{}' failed", command, volId);
+                return false;
+            }
+            return true;
         } catch (Exception e) {
-            log.warn("Managed block DISCONNECT_VOLUME for '{}' failed: {}", volId, e);
+            log.warn("Managed block {} for '{}' failed: {}", command, volId, e);
+            return false;
         }
-    }
-
-    private void mbsTryDelete(ManagedBlockStorage mbs, Guid volId) {
-        if (mbs == null) {
-            return;
-        }
-        try {
-            managedBlockExecutor.runCommand(ManagedBlockCommand.DELETE_VOLUME,
-                    buildMbsParams(mbs, volId));
-        } catch (Exception e) {
-            log.warn("Managed block DELETE_VOLUME for '{}' failed: {}", volId, e);
-        }
-    }
-
-    private void detachAndDisconnectMbsVolume(VDS vds, Guid volId, Guid sdId, ManagedBlockStorage mbs) {
-        mbsTryDetach(vds, sdId, volId);
-        mbsTryDisconnect(mbs, volId);
-    }
-
-    private void completeMbsConversionSuccess(StateContext context) {
-        setVolumeLegalityInStorage(true);
-        if (VolumeFormat.COW.equals(getParameters().getVolumeFormat()) && getDiskImage() != null) {
-            setQcowCompat(getDiskImage().getImage(), getStoragePool().getId(), getDiskImage().getId(),
-                    getDiskImage().getImageId(), getStorageDomainId(), context.entity.getVdsId());
-            imageDao.update(getDiskImage().getImage());
-        }
-        setImageStatus(ImageStatus.OK);
-        setAuditLogTypeFromPhase(ImageTransferPhase.FINISHED_SUCCESS);
-        setCommandStatus(CommandStatus.SUCCEEDED);
     }
 
     private void validateHostConnectorForMbs() {

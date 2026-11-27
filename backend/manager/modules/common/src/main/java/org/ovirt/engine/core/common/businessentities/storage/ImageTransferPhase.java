@@ -21,7 +21,7 @@ public enum ImageTransferPhase implements Identifiable {
     CANCELLED_USER(11, "Cancelled by user"),
     FINALIZING_CLEANUP(12, "Finalizing Cleanup"),
     FINISHED_CLEANUP(13, "Finished Cleanup"),
-    /** Volume format conversion performed on the host (VDSM) via CopyImage / qemu-img convert. */
+    /** Managed block storage upload: the uploaded image is converted to RAW on the host (qemu-img convert). */
     CONVERTING(14, "Converting");
 
     private int value;

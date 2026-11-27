@@ -54,6 +54,12 @@ public class TransferImageStatusCommand<T extends TransferImageStatusParameters>
         if (updates != null && entity != null && updates.getPhase() != null) {
             ImageTransferPhase imageTransferPhaseUpdate = updates.getPhase();
 
+            // The conversion owns the volumes until it finishes and cleans up after itself, a cancel,
+            // pause or repeated finalize from the client would leave the converted volume behind.
+            if (entity.getPhase() == ImageTransferPhase.CONVERTING) {
+                return failValidation(EngineMessage.ACTION_TYPE_FAILED_IMAGE_TRANSFER_IS_CONVERTING);
+            }
+
             switch (imageTransferPhaseUpdate) {
                 case RESUMING:
                     // Can resume only a paused transfer.

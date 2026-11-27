@@ -3105,6 +3105,8 @@ public interface AppErrors extends ConstantsWithLookup {
 
     String ACTION_TYPE_FAILED_CANNOT_PAUSE_IMAGE_DOWNLOAD();
 
+    String ACTION_TYPE_FAILED_IMAGE_TRANSFER_IS_CONVERTING();
+
     String NETWORK_OUT_OF_RANGE_MACS();
 
     String ERROR_STORAGE_DOMAIN_SYNC_EXISTS();

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -27,6 +28,8 @@ import org.ovirt.engine.core.bll.ValidateTestUtils;
 import org.ovirt.engine.core.bll.utils.PermissionSubject;
 import org.ovirt.engine.core.common.action.TransferImageStatusParameters;
 import org.ovirt.engine.core.common.businessentities.storage.ImageTransfer;
+import org.ovirt.engine.core.common.businessentities.storage.ImageTransferPhase;
+import org.ovirt.engine.core.common.errors.EngineMessage;
 import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.dao.ImageTransferDao;
 import org.ovirt.engine.core.utils.MockConfigExtension;
@@ -71,6 +74,36 @@ public class TransferImageStatusCommandTest extends BaseCommandTest {
         assertEquals(diskId, subject.getObjectId());
         ValidateTestUtils.runAndAssertValidateSuccess(command);
         command.executeCommand();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ImageTransferPhase.class,
+            names = { "CANCELLED_USER", "PAUSED_USER", "FINALIZING_SUCCESS", "FINALIZING_FAILURE" })
+    public void testPhaseChangeRejectedWhileConverting(ImageTransferPhase requestedPhase) {
+        ImageTransfer entity = mockConvertingTransfer();
+        ImageTransfer updates = new ImageTransfer(entity.getId());
+        updates.setPhase(requestedPhase);
+        command.getParameters().setUpdates(updates);
+
+        ValidateTestUtils.runAndAssertValidateFailure(command,
+                EngineMessage.ACTION_TYPE_FAILED_IMAGE_TRANSFER_IS_CONVERTING);
+    }
+
+    @Test
+    public void testStatusRequestAllowedWhileConverting() {
+        ImageTransfer entity = mockConvertingTransfer();
+        // A keepalive carries no phase
+        command.getParameters().setUpdates(new ImageTransfer(entity.getId()));
+
+        ValidateTestUtils.runAndAssertValidateSuccess(command);
+    }
+
+    private ImageTransfer mockConvertingTransfer() {
+        ImageTransfer entity = new ImageTransfer(Guid.newGuid());
+        entity.setPhase(ImageTransferPhase.CONVERTING);
+        when(imageTransferDao.get(entity.getId())).thenReturn(entity);
+        command.getParameters().setTransferImageCommandId(entity.getId());
+        return entity;
     }
 
     @ParameterizedTest
