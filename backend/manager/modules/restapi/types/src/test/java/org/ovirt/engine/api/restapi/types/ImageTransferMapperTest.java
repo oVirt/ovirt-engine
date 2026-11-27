@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.ovirt.engine.api.model.ImageTransfer;
+import org.ovirt.engine.api.model.ImageTransferPhase;
 
 public class ImageTransferMapperTest extends AbstractInvertibleMappingTest<ImageTransfer,
         org.ovirt.engine.core.common.businessentities.storage.ImageTransfer,
@@ -32,6 +33,11 @@ public class ImageTransferMapperTest extends AbstractInvertibleMappingTest<Image
                 new org.ovirt.engine.core.common.businessentities.storage.ImageTransfer();
         entity.setPhase(phase);
         ImageTransfer model = ImageTransferMapper.map(entity, null);
-        assertNotNull(model.getPhase(), "REST phase must be set for engine phase " + phase);
+        // The REST API has no converting phase, the conversion is reported as part of finalizing
+        ImageTransferPhase expected =
+                phase == org.ovirt.engine.core.common.businessentities.storage.ImageTransferPhase.CONVERTING
+                        ? ImageTransferPhase.FINALIZING_SUCCESS
+                        : ImageTransferPhase.valueOf(phase.name());
+        assertEquals(expected, model.getPhase());
     }
 }
