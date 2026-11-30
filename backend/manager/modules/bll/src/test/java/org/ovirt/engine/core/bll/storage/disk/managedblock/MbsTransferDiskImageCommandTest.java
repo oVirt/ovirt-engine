@@ -46,7 +46,9 @@ import org.ovirt.engine.core.common.action.ActionReturnValue;
 import org.ovirt.engine.core.common.action.ActionType;
 import org.ovirt.engine.core.common.action.TransferDiskImageParameters;
 import org.ovirt.engine.core.common.businessentities.VDS;
+import org.ovirt.engine.core.common.businessentities.storage.DiskContentType;
 import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
+import org.ovirt.engine.core.common.businessentities.storage.DiskImageDynamic;
 import org.ovirt.engine.core.common.businessentities.storage.ImageTransfer;
 import org.ovirt.engine.core.common.businessentities.storage.ImageTransferPhase;
 import org.ovirt.engine.core.common.businessentities.storage.ManagedBlockStorage;
@@ -56,6 +58,7 @@ import org.ovirt.engine.core.common.businessentities.storage.TransferType;
 import org.ovirt.engine.core.common.businessentities.storage.VolumeFormat;
 import org.ovirt.engine.core.common.config.ConfigValues;
 import org.ovirt.engine.core.common.interfaces.VDSBrokerFrontend;
+import org.ovirt.engine.core.common.utils.SizeConverter;
 import org.ovirt.engine.core.common.utils.managedblock.ManagedBlockCommandParameters;
 import org.ovirt.engine.core.common.utils.managedblock.ManagedBlockExecutor;
 import org.ovirt.engine.core.common.utils.managedblock.ManagedBlockExecutor.ManagedBlockCommand;
@@ -208,6 +211,36 @@ public class MbsTransferDiskImageCommandTest extends BaseCommandTest {
         verifyManagedBlock(ManagedBlockCommand.DELETE_VOLUME, CONVERTED_VOLUME_ID, never());
         assertTrue(command.getParameters().isUploadVolumeRemoved());
         verify(command).setCommandStatus(CommandStatus.SUCCEEDED);
+    }
+
+    @Test
+    public void testConversionKeepsDiskMetadata() throws Exception {
+        Guid quotaId = Guid.newGuid();
+        currentImage.setDiskAlias("alias");
+        currentImage.setDiskDescription("description");
+        currentImage.setShareable(true);
+        currentImage.setContentType(DiskContentType.DATA);
+        currentImage.setPropagateErrors(PropagateErrors.On);
+        currentImage.setQuotaId(quotaId);
+        currentImage.setSize(SizeConverter.BYTES_IN_GB);
+
+        runConvertingPhase();
+
+        assertEquals(CONVERTED_VOLUME_ID, currentImage.getImageId());
+        assertEquals(DISK_ID, currentImage.getId());
+        assertEquals("alias", currentImage.getDiskAlias());
+        assertEquals("description", currentImage.getDiskDescription());
+        assertTrue(currentImage.isShareable());
+        assertEquals(DiskContentType.DATA, currentImage.getContentType());
+        assertEquals(PropagateErrors.On, currentImage.getPropagateErrors());
+        assertEquals(quotaId, currentImage.getQuotaId());
+        assertEquals(Collections.singletonList(STORAGE_DOMAIN_ID), currentImage.getStorageIds());
+
+        // The converted volume is RAW, so its actual size is the virtual size
+        ArgumentCaptor<DiskImageDynamic> dynamic = ArgumentCaptor.forClass(DiskImageDynamic.class);
+        verify(diskImageDynamicDao).save(dynamic.capture());
+        assertEquals(CONVERTED_VOLUME_ID, dynamic.getValue().getId());
+        assertEquals(SizeConverter.BYTES_IN_GB, dynamic.getValue().getActualSize());
     }
 
     @Test
