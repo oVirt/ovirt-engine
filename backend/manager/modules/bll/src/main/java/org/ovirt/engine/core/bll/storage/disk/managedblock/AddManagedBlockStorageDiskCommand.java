@@ -18,8 +18,12 @@ import org.ovirt.engine.core.bll.utils.PermissionSubject;
 import org.ovirt.engine.core.bll.utils.VmDeviceUtils;
 import org.ovirt.engine.core.common.VdcObjectType;
 import org.ovirt.engine.core.common.action.AddManagedBlockStorageDiskParameters;
+import org.ovirt.engine.core.common.businessentities.StorageDomain;
+import org.ovirt.engine.core.common.businessentities.StoragePoolIsoMap;
 import org.ovirt.engine.core.common.businessentities.SubjectEntity;
 import org.ovirt.engine.core.common.businessentities.VmDevice;
+import org.ovirt.engine.core.common.businessentities.storage.DiskContentType;
+import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
 import org.ovirt.engine.core.common.businessentities.storage.DiskVmElement;
 import org.ovirt.engine.core.common.businessentities.storage.ImageStatus;
 import org.ovirt.engine.core.common.businessentities.storage.ManagedBlockStorage;
@@ -37,6 +41,8 @@ import org.ovirt.engine.core.dao.BaseDiskDao;
 import org.ovirt.engine.core.dao.DiskVmElementDao;
 import org.ovirt.engine.core.dao.ImageDao;
 import org.ovirt.engine.core.dao.ManagedBlockStorageDao;
+import org.ovirt.engine.core.dao.StorageDomainDao;
+import org.ovirt.engine.core.dao.StoragePoolIsoMapDao;
 import org.ovirt.engine.core.utils.JsonHelper;
 import org.ovirt.engine.core.utils.transaction.TransactionSupport;
 
@@ -65,6 +71,12 @@ public class AddManagedBlockStorageDiskCommand<T extends AddManagedBlockStorageD
 
     @Inject
     private VmDeviceUtils vmDeviceUtils;
+
+    @Inject
+    private StorageDomainDao storageDomainDao;
+
+    @Inject
+    private StoragePoolIsoMapDao storagePoolIsoMapDao;
 
     public AddManagedBlockStorageDiskCommand(Guid commandId) {
         super(commandId);
@@ -157,7 +169,35 @@ public class AddManagedBlockStorageDiskCommand<T extends AddManagedBlockStorageD
         disk.setSize(getDiskSize(getParameters().getDiskInfo().getSize()));
         disk.setDiskDescription(getParameters().getDiskInfo().getDiskDescription());
         disk.setShareable(getParameters().getDiskInfo().isShareable());
+        // An ISO on managed block storage is kept as a data disk: ISO disks are attached as CD-ROM
+        // by path, which managed block volumes do not provide.
+        if (getParameters().getDiskInfo().getContentType() != DiskContentType.ISO) {
+            disk.setContentType(getParameters().getDiskInfo().getContentType());
+        }
+        disk.setPropagateErrors(getParameters().getDiskInfo().getPropagateErrors());
+        if (getParameters().getDiskInfo() instanceof DiskImage) {
+            disk.setQuotaId(((DiskImage) getParameters().getDiskInfo()).getQuotaId());
+        }
+        // Managed block volumes are RAW and fully provisioned from the engine's point of view
+        disk.setActualSizeInBytes(disk.getSize());
         disk.setStorageIds(new ArrayList<>(Arrays.asList(getParameters().getStorageDomainId())));
+
+        Guid storagePoolId = null;
+        StorageDomain storageDomain =
+                storageDomainDao.get(getParameters().getStorageDomainId());
+        if (storageDomain != null) {
+            storagePoolId = storageDomain.getStoragePoolId();
+        }
+        if (storagePoolId == null) {
+            List<StoragePoolIsoMap> maps =
+                    storagePoolIsoMapDao.getAllForStorage(getParameters().getStorageDomainId());
+            if (!maps.isEmpty() && maps.get(0).getStoragePoolId() != null) {
+                storagePoolId = maps.get(0).getStoragePoolId();
+            }
+        }
+        if (storagePoolId != null) {
+            disk.setStoragePoolId(storagePoolId);
+        }
         disk.setVolumeType(VolumeType.Unassigned);
         disk.setVolumeFormat(VolumeFormat.RAW);
         disk.setImageStatus(ImageStatus.OK);

@@ -19,13 +19,16 @@ import org.ovirt.engine.core.bll.utils.PermissionSubject;
 import org.ovirt.engine.core.common.VdcObjectType;
 import org.ovirt.engine.core.common.action.RemoveDiskParameters;
 import org.ovirt.engine.core.common.businessentities.SubjectEntity;
+import org.ovirt.engine.core.common.businessentities.storage.Disk;
+import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
 import org.ovirt.engine.core.common.businessentities.storage.ManagedBlockStorage;
-import org.ovirt.engine.core.common.businessentities.storage.ManagedBlockStorageDisk;
 import org.ovirt.engine.core.common.utils.Pair;
 import org.ovirt.engine.core.common.utils.managedblock.ManagedBlockCommandParameters;
 import org.ovirt.engine.core.common.utils.managedblock.ManagedBlockExecutor;
 import org.ovirt.engine.core.common.utils.managedblock.ManagedBlockReturnValue;
+import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.dao.BaseDiskDao;
+import org.ovirt.engine.core.dao.DiskDao;
 import org.ovirt.engine.core.dao.DiskImageDao;
 import org.ovirt.engine.core.dao.DiskImageDynamicDao;
 import org.ovirt.engine.core.dao.ImageDao;
@@ -43,6 +46,9 @@ public class RemoveManagedBlockStorageDiskCommand<T extends RemoveDiskParameters
 
     @Inject
     private DiskImageDao diskImageDao;
+
+    @Inject
+    private DiskDao diskDao;
 
     @Inject
     private ImageStorageDomainMapDao imageStorageDomainMapDao;
@@ -78,12 +84,13 @@ public class RemoveManagedBlockStorageDiskCommand<T extends RemoveDiskParameters
     @Override
     protected void executeCommand() {
         ManagedBlockStorage managedBlockStorage = managedBlockStorageDao.get(getParameters().getStorageDomainId());
+        Guid volumeId = getVolumeId();
         List<String> extraParams = new ArrayList<>();
-        extraParams.add(getParameters().getDiskId().toString());
+        extraParams.add(volumeId.toString());
         ManagedBlockReturnValue returnValue;
 
         TransactionSupport.executeInNewTransaction(() -> {
-            managedBlockStorageDiskUtil.lockImage(getParameters().getDiskId());
+            managedBlockStorageDiskUtil.lockImage(volumeId);
             return null;
         });
 
@@ -104,28 +111,34 @@ public class RemoveManagedBlockStorageDiskCommand<T extends RemoveDiskParameters
             return;
         }
 
-        removeDiskFromDb();
+        removeDiskFromDb(volumeId);
         getReturnValue().setActionReturnValue(true);
         refreshAffectedDomain(getParameters().getStorageDomainId());
         setSucceeded(true);
         persistCommandIfNeeded();
     }
 
-    private void removeDiskFromDb() {
-        ManagedBlockStorageDisk disk = new ManagedBlockStorageDisk();
-        disk.setId(getParameters().getDiskId());
-        disk.setImageId(getParameters().getDiskId());
+    /**
+     * The disk id parameter is either a volume id (callers removing a cloned or snapshot volume)
+     * or a disk id whose active volume may have a different id (e.g. a disk whose uploaded
+     * volume was replaced by a converted one).
+     */
+    private Guid getVolumeId() {
+        Guid diskId = getParameters().getDiskId();
+        if (imageDao.get(diskId) != null) {
+            return diskId;
+        }
+        Disk disk = diskDao.get(diskId);
+        return disk instanceof DiskImage ? ((DiskImage) disk).getImageId() : diskId;
+    }
 
+    private void removeDiskFromDb(Guid volumeId) {
         TransactionSupport.executeInNewTransaction(() -> {
-            imageStorageDomainMapDao.remove(disk.getImageId());
-            imageDao.remove(disk.getImageId());
-            diskImageDynamicDao.remove(disk.getImageId());
-
-            // Make sure it's a base disk and not a cloned volume
-            if (disk.getImageId() == disk.getId()) {
-                baseDiskDao.remove(disk.getId());
-            }
-
+            imageStorageDomainMapDao.remove(volumeId);
+            imageDao.remove(volumeId);
+            diskImageDynamicDao.remove(volumeId);
+            // No-op when the disk id is a cloned or snapshot volume rather than a base disk
+            baseDiskDao.remove(getParameters().getDiskId());
             return null;
         });
     }
@@ -152,7 +165,7 @@ public class RemoveManagedBlockStorageDiskCommand<T extends RemoveDiskParameters
 
     @Override
     protected void endSuccessfully() {
-        managedBlockStorageDiskUtil.unlockImage(getParameters().getDiskId());
+        managedBlockStorageDiskUtil.unlockImage(getVolumeId());
         super.endSuccessfully();
     }
 

@@ -367,13 +367,22 @@ public abstract class AbstractDiskModel extends DiskModel {
         updateDatacenters();
     }
 
+    /**
+     * Whether managed block storage domains are offered for an IMAGE disk. Only disk upload supports this,
+     * other flows create managed block disks through the MANAGED_BLOCK_STORAGE disk type.
+     */
+    protected boolean isManagedBlockDomainAllowedForImageDisk() {
+        return false;
+    }
+
     protected void updateStorageDomains(final StoragePool datacenter) {
         AsyncDataProvider.getInstance().getPermittedStorageDomainsByStoragePoolId(new AsyncQuery<>(storageDomains -> {
             Predicate<StorageDomain> domainByDiskType;
             switch (getDiskStorageType().getEntity()) {
                 case IMAGE:
                     domainByDiskType = d -> d.getStorageDomainType().isDataDomain()
-                        || d.getStorageDomainType().isKubevirtDomain();
+                        || d.getStorageDomainType().isKubevirtDomain()
+                        || isManagedBlockDomainAllowedForImageDisk() && d.getStorageType().isManagedBlockStorage();
                     break;
                 case MANAGED_BLOCK_STORAGE:
                     domainByDiskType = d -> d.getStorageType().isManagedBlockStorage();

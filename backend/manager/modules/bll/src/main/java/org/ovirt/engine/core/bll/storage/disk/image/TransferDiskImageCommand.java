@@ -27,7 +27,6 @@ import org.ovirt.engine.core.bll.tasks.interfaces.CommandCallback;
 import org.ovirt.engine.core.bll.utils.PermissionSubject;
 import org.ovirt.engine.core.bll.validator.storage.DiskImagesValidator;
 import org.ovirt.engine.core.bll.validator.storage.DiskValidator;
-import org.ovirt.engine.core.bll.validator.storage.ManagedBlockStorageDomainValidator;
 import org.ovirt.engine.core.bll.validator.storage.StorageDomainValidator;
 import org.ovirt.engine.core.common.AuditLogType;
 import org.ovirt.engine.core.common.VdcObjectType;
@@ -102,29 +101,29 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
     private static final int PROXY_CONTROL_PORT = 54324;
     private static final String HTTPS_SCHEME = "https://";
     private static final String IMAGES_PATH = "/images";
-    private static final String FILE_URL_SCHEME = "file://";
+    protected static final String FILE_URL_SCHEME = "file://";
     private static final String IMAGE_TYPE = "disk";
 
     @Inject
-    private ImageTransferDao imageTransferDao;
+    protected ImageTransferDao imageTransferDao;
     @Inject
     private AuditLogDirector auditLogDirector;
     @Inject
-    private DiskDao diskDao;
+    protected DiskDao diskDao;
     @Inject
-    private StorageDomainDao storageDomainDao;
+    protected StorageDomainDao storageDomainDao;
     @Inject
     private VmDao vmDao;
     @Inject
     private ImageTransferUpdater imageTransferUpdater;
     @Inject
-    private ImageDao imageDao;
+    protected ImageDao imageDao;
     @Inject
-    private VdsDao vdsDao;
+    protected VdsDao vdsDao;
     @Inject
     private VmBackupDao vmBackupDao;
     @Inject
-    private SnapshotDao snapshotDao;
+    protected SnapshotDao snapshotDao;
     @Inject
     private CommandCoordinatorUtil commandCoordinatorUtil;
     @Inject
@@ -186,7 +185,8 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
 
         VDSReturnValue vdsRetVal = runVdsCommand(VDSCommandType.PrepareImage,
                 getPrepareParameters(vdsId));
-        return FILE_URL_SCHEME + ((PrepareImageReturn) vdsRetVal.getReturnValue()).getImagePath();
+        String path = ((PrepareImageReturn) vdsRetVal.getReturnValue()).getImagePath();
+        return path != null ? FILE_URL_SCHEME + path : null;
     }
 
     protected boolean validateImageTransfer() {
@@ -201,7 +201,7 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
                 && validate(storageDomainValidator.isDomainExistAndActive());
 
         if (diskImage.getDiskStorageType() == DiskStorageType.MANAGED_BLOCK_STORAGE) {
-            return validate(ManagedBlockStorageDomainValidator.isOperationSupportedByManagedBlockStorage(getActionType()));
+            return failValidation(EngineMessage.ACTION_TYPE_FAILED_UNSUPPORTED_ACTION_FOR_MANAGED_BLOCK_STORAGE_TYPE);
         }
 
         if (isBackup()) {
@@ -217,11 +217,11 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
                 && validate(diskImagesValidator.diskImagesNotLocked());
     }
 
-    private boolean validateActiveDiskPluggedToAnyNonDownVm(DiskImage diskImage, DiskValidator diskValidator) {
+    protected boolean validateActiveDiskPluggedToAnyNonDownVm(DiskImage diskImage, DiskValidator diskValidator) {
         return diskImage.isDiskSnapshot() || validate(diskValidator.isDiskPluggedToAnyNonDownVm(false));
     }
 
-    private ValidationResult isVmBackupReady() {
+    protected ValidationResult isVmBackupReady() {
         if (getBackup() == null) {
             return new ValidationResult(EngineMessage.ACTION_TYPE_FAILED_VM_BACKUP_NOT_EXIST);
         }
@@ -232,7 +232,7 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
         return ValidationResult.VALID;
     }
 
-    private ValidationResult isFormatApplicableForBackup() {
+    protected ValidationResult isFormatApplicableForBackup() {
         if (getParameters().getVolumeFormat() == VolumeFormat.COW) {
             return new ValidationResult(EngineMessage.ACTION_TYPE_FAILED_FORMAT_NOT_APPLICABLE_FOR_BACKUP);
         }
@@ -375,6 +375,13 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
         diskParameters.setShouldRemainIllegalOnFailedExecution(true);
         diskParameters.setSkipDomainCheck(true);
         diskParameters.setEndProcedure(ActionParametersBase.EndProcedure.COMMAND_MANAGED);
+        // When conversion will run after upload: first volume must be in source (upload) format so VDSM
+        // receives the file as-is; we then create a second volume in destination format and convert.
+        if (needsConversionAfterUpload() && diskParameters.getDiskInfo() instanceof DiskImage) {
+            DiskImage diskInfo = (DiskImage) diskParameters.getDiskInfo();
+            diskInfo.setVolumeFormat(getParameters().getSourceVolumeFormat());
+            diskInfo.setActualSizeInBytes(getParameters().getTransferSize());
+        }
         return diskParameters;
     }
 
@@ -410,7 +417,7 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
         return diskImage;
     }
 
-    private VmBackup getBackup() {
+    protected VmBackup getBackup() {
         if (backup == null) {
             backup = vmBackupDao.get(getParameters().getBackupId());
         }
@@ -545,6 +552,10 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
     }
 
     private VolumeFormat getTransferImageFormat() {
+        // When browser upload with format conversion: transfer uses source format (upload volume).
+        if (getParameters().getSourceVolumeFormat() != null) {
+            return getParameters().getSourceVolumeFormat();
+        }
         if (getParameters().getVolumeFormat() != null) {
             return getParameters().getVolumeFormat();
         }
@@ -559,8 +570,20 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
             // Incremental backup uses NBD transfer backend
             return ImageTransferBackend.NBD;
         }
-        return getParameters().getVolumeFormat() == VolumeFormat.RAW ?
+        VolumeFormat formatForBackend = getParameters().getSourceVolumeFormat() != null
+                ? getParameters().getSourceVolumeFormat()
+                : getParameters().getVolumeFormat();
+        return formatForBackend == VolumeFormat.RAW ?
                 ImageTransferBackend.NBD : ImageTransferBackend.FILE;
+    }
+
+    /**
+     * True when the uploaded data has to be converted to the disk format after the transfer.
+     * Only managed block storage supports this; on other domains the NBD backend already
+     * exposes the disk in the transfer format.
+     */
+    protected boolean needsConversionAfterUpload() {
+        return false;
     }
 
     public void proceedCommandExecution(Guid childCmdId) {
@@ -622,6 +645,12 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
                 break;
             case FINISHED_CLEANUP:
                 handleFinishedCleanup();
+                break;
+            case CONVERTING:
+                handleConverting(context);
+                break;
+            default:
+                // UNKNOWN, FINISHED_SUCCESS, FINISHED_FAILURE - no action
                 break;
         }
     }
@@ -901,6 +930,19 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
         if (stopImageTransferSession(context.entity)) {
             Guid transferingVdsId = context.entity.getVdsId();
 
+            if (needsConversionAfterUpload()) {
+                log.info("Upload transfer '{}' requires format conversion: {} -> {}",
+                        getCommandId(), getParameters().getSourceVolumeFormat(), getParameters().getVolumeFormat());
+                if (startUploadConversion(context)) {
+                    updateEntityPhase(ImageTransferPhase.CONVERTING);
+                } else {
+                    updateEntityPhase(ImageTransferPhase.FINALIZING_FAILURE);
+                    tearDownImage(context.entity.getVdsId(), context.entity.getBackupId());
+                    setImageStatus(ImageStatus.ILLEGAL);
+                }
+                return;
+            }
+
             // Verify image is relevant only on upload
             if (getParameters().getTransferType() == TransferType.Download) {
                 setAuditLogTypeFromPhase(ImageTransferPhase.FINISHED_SUCCESS);
@@ -932,7 +974,38 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
         }
     }
 
-    private boolean verifyImage(Guid transferingVdsId) {
+    /**
+     * Starts the post-upload conversion. Called only when {@link #needsConversionAfterUpload()} is true.
+     *
+     * @return true if the transfer should move to {@link ImageTransferPhase#CONVERTING}
+     */
+    protected boolean startUploadConversion(StateContext context) {
+        return false;
+    }
+
+    /**
+     * Handles the {@link ImageTransferPhase#CONVERTING} phase.
+     *
+     * @return true if the phase was handled
+     */
+    protected boolean handleConvertingPhase(StateContext context) {
+        return false;
+    }
+
+    protected boolean hostSelectionIgnoresDomainCache() {
+        return false;
+    }
+
+    private void handleConverting(StateContext context) {
+        if (handleConvertingPhase(context)) {
+            return;
+        }
+        log.error("Image transfer '{}' is in phase {} but conversion is not supported for {}",
+                getCommandId(), ImageTransferPhase.CONVERTING, getTransferDescription());
+        updateEntityPhase(ImageTransferPhase.FINALIZING_FAILURE);
+    }
+
+    protected boolean verifyImage(Guid transferingVdsId) {
         ImageActionsVDSCommandParameters parameters =
                 new ImageActionsVDSCommandParameters(transferingVdsId, getStoragePool().getId(),
                         getStorageDomainId(),
@@ -1077,6 +1150,17 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
             return false;
         }
 
+        // When host does not return a path (e.g. managed block), NBD path will be set below
+        if (imagePath == null && !usingNbdServer()) {
+            log.error("Image prepare did not return a path for image transfer '{}' (storage may not support file path)", getCommandId());
+            setImageStatus(ImageStatus.OK);
+            setCommandStatus(CommandStatus.FAILED);
+            return false;
+        }
+        if (imagePath == null) {
+            imagePath = "";
+        }
+
         // From this point if an operation fails we have to perform cleanup
         Guid imagedTicketId = Guid.newGuid();
         ImageTransfer updates = new ImageTransfer();
@@ -1144,6 +1228,9 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
     @Override
     protected VDS checkForActiveVds() {
         Guid hostForExecution = vdsCommandsHelper.getHostForExecution(getStoragePoolId(), host -> {
+            if (hostSelectionIgnoresDomainCache()) {
+                return true;
+            }
             var domainsData = resourceManager.getVdsManager(host.getId()).getDomains();
             if (domainsData == null) {
                 return false;
@@ -1243,15 +1330,15 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
                 getStorageDomain().getStorageType().isFileDomain();
     }
 
-    private boolean isBackup() {
+    protected boolean isBackup() {
         return getParameters().getBackupId() != null;
     }
 
-    private boolean isLiveBackup() {
+    protected boolean isLiveBackup() {
         return isBackup() && getBackup().getBackupType() == VmBackupType.Live;
     }
 
-    private boolean isHybridBackup() {
+    protected boolean isHybridBackup() {
         return isBackup() && getBackup().getBackupType() == VmBackupType.Hybrid;
     }
 
@@ -1303,7 +1390,7 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
         return ticket;
     }
 
-    private boolean setVolumeLegalityInStorage(boolean legal) {
+    protected boolean setVolumeLegalityInStorage(boolean legal) {
         SetVolumeLegalityVDSCommandParameters parameters =
                 new SetVolumeLegalityVDSCommandParameters(getStoragePool().getId(),
                         getStorageDomainId(),
@@ -1456,13 +1543,13 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
         setAuditLogTypeFromPhase(phase);
     }
 
-    private void updateEntityPhase(ImageTransferPhase phase) {
+    protected void updateEntityPhase(ImageTransferPhase phase) {
         ImageTransfer updates = new ImageTransfer(getCommandId());
         updates.setPhase(phase);
         updateEntity(updates);
     }
 
-    private void updateEntityPhaseToStoppedBySystem(AuditLogType stoppedBySystemReason) {
+    protected void updateEntityPhaseToStoppedBySystem(AuditLogType stoppedBySystemReason) {
         auditLog(this, stoppedBySystemReason);
         if (getParameters().getTransferType() == TransferType.Upload) {
             updateEntityPhase(ImageTransferPhase.PAUSED_SYSTEM);
@@ -1513,7 +1600,7 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
         return HTTPS_SCHEME + daemonHostname + ":" + port;
     }
 
-    private void setAuditLogTypeFromPhase(ImageTransferPhase phase) {
+    protected void setAuditLogTypeFromPhase(ImageTransferPhase phase) {
         if (getParameters().getAuditLogType() != null) {
             // Some flows, e.g. cancellation, may set the log type more than once.
             // In this case, the first type is the most accurate.
@@ -1612,9 +1699,9 @@ public class TransferDiskImageCommand<T extends TransferDiskImageParameters> ext
     }
 
     // Container for context needed by state machine handlers
-    class StateContext {
-        ImageTransfer entity;
-        long iterationTimestamp;
-        Guid childCmdId;
+    protected static class StateContext {
+        public ImageTransfer entity;
+        public long iterationTimestamp;
+        public Guid childCmdId;
     }
 }

@@ -19,6 +19,7 @@ import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
 import org.ovirt.engine.core.common.businessentities.storage.DiskStorageType;
 import org.ovirt.engine.core.common.businessentities.storage.ImageTransfer;
 import org.ovirt.engine.core.common.businessentities.storage.ImageTransferPhase;
+import org.ovirt.engine.core.common.businessentities.storage.StorageType;
 import org.ovirt.engine.core.common.businessentities.storage.TransferClientType;
 import org.ovirt.engine.core.common.businessentities.storage.TransferType;
 import org.ovirt.engine.core.common.businessentities.storage.VolumeFormat;
@@ -28,8 +29,10 @@ import org.ovirt.engine.core.common.queries.QueryReturnValue;
 import org.ovirt.engine.core.common.queries.QueryType;
 import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.compat.StringHelper;
+import org.ovirt.engine.ui.frontend.AsyncQuery;
 import org.ovirt.engine.ui.frontend.Frontend;
 import org.ovirt.engine.ui.uicommonweb.ICommandTarget;
+import org.ovirt.engine.ui.uicommonweb.Linq;
 import org.ovirt.engine.ui.uicommonweb.UICommand;
 import org.ovirt.engine.ui.uicommonweb.dataprovider.AsyncDataProvider;
 import org.ovirt.engine.ui.uicommonweb.help.HelpTag;
@@ -170,8 +173,23 @@ public class UploadImageModel extends Model implements ICommandTarget {
                 private final boolean isChangeable = limitToStorageDomainId == null;
 
                 @Override
+                protected boolean isManagedBlockDomainAllowedForImageDisk() {
+                    return true;
+                }
+
+                @Override
                 public void initialize() {
                     super.initialize();
+
+                    // Managed block storage domains have no disk profiles
+                    getStorageDomain().getSelectedItemChangedEvent().addListener((ev, sender, args) -> {
+                        StorageDomain storageDomain = getStorageDomain().getSelectedItem();
+                        if (storageDomain != null && storageDomain.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE) {
+                            getDiskProfile().setIsAvailable(false);
+                        } else {
+                            getDiskProfile().setIsAvailable(getDiskStorageType().getEntity() == DiskStorageType.IMAGE);
+                        }
+                    });
 
                     getDataCenter().setIsChangeable(isChangeable);
                     if (!isChangeable) {
@@ -410,8 +428,14 @@ public class UploadImageModel extends Model implements ICommandTarget {
                 return result;
             } });
 
-            StorageFormatType storageFormatType = getDiskModel().getStorageDomain().getSelectedItem().getStorageFormat();
-            uploadImageIsValid = getImagePath().getIsValid() && getImageInfoModel().validate(storageFormatType, imageInfoModel.getActualSize());
+            StorageDomain selectedSd = getDiskModel().getStorageDomain().getSelectedItem();
+            StorageFormatType storageFormatType = selectedSd.getStorageFormat();
+            boolean isManagedBlockDomain = selectedSd.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE;
+            uploadImageIsValid = getImagePath().getIsValid()
+                    && getImageInfoModel().validate(storageFormatType, imageInfoModel.getActualSize(), isManagedBlockDomain);
+
+            // Browser sends file bytes as-is; no client-side conversion. Both raw and qcow2 are supported for MBS:
+            // a qcow2 file is written to a temporary volume and converted to RAW by the backend after the upload.
 
             getInvalidityReasons().addAll(getImagePath().getInvalidityReasons());
             getInvalidityReasons().addAll(getImageInfoModel().getInvalidityReasons());
@@ -424,8 +448,9 @@ public class UploadImageModel extends Model implements ICommandTarget {
     }
 
     private void initiateNewUpload() {
+        ActionType actionType = Linq.transferDiskImageActionType(getDiskModel().getStorageDomain().getSelectedItem());
         UploadImageManager.getInstance().startUpload(getImageFileUploadElement(), createInitParams(),
-                getProxyLocation());
+                getProxyLocation(), actionType);
 
         // Close dialog
         getCancelCommand().execute();
@@ -460,19 +485,43 @@ public class UploadImageModel extends Model implements ICommandTarget {
                 }));
     }
 
+    private boolean isManagedBlockUpload() {
+        StorageDomain selectedSd = getDiskModel().getStorageDomain().getSelectedItem();
+        return diskModel.getDiskStorageType().getEntity() == DiskStorageType.IMAGE
+                && selectedSd != null
+                && selectedSd.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE;
+    }
+
     private TransferDiskImageParameters createInitParams() {
         Disk newDisk = diskModel.getDisk();
         AddDiskParameters diskParameters = new AddDiskParameters(newDisk);
 
         if (diskModel.getDiskStorageType().getEntity() == DiskStorageType.IMAGE) {
-            diskParameters.setStorageDomainId(getDiskModel().getStorageDomain().getSelectedItem().getId());
+            StorageDomain selectedSd = getDiskModel().getStorageDomain().getSelectedItem();
+            diskParameters.setStorageDomainId(selectedSd.getId());
+            if (selectedSd.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE) {
+                if (newDisk instanceof DiskImage) {
+                    DiskImage diskImage = (DiskImage) newDisk;
+                    diskImage.setDiskProfileId(null);
+                    // Same as Ansible (format: cow): send COW + Sparse so checkImageConfiguration() passes;
+                    // format is then ignored for MBS (AddManagedBlockStorageDiskCommand overwrites to RAW when saving).
+                    diskImage.setVolumeFormat(VolumeFormat.COW);
+                    diskImage.setVolumeType(VolumeType.Sparse);
+                }
+            }
         }
 
         TransferDiskImageParameters parameters = new TransferDiskImageParameters(
                 diskParameters.getStorageDomainId(),
                 diskParameters);
         parameters.setTransferSize(imageInfoModel.getActualSize());
-        parameters.setVolumeFormat(imageInfoModel.getFormat());
+        if (isManagedBlockUpload()) {
+            // MBS disks are always RAW: a qcow2 upload is converted to RAW by the backend after the transfer.
+            parameters.setSourceVolumeFormat(imageInfoModel.getFormat());
+            parameters.setVolumeFormat(VolumeFormat.RAW);
+        } else {
+            parameters.setVolumeFormat(imageInfoModel.getFormat());
+        }
         parameters.setVdsId(getDiskModel().getHost().getSelectedItem().getId());
         parameters.setTransferClientType(TransferClientType.TRANSFER_VIA_BROWSER);
 

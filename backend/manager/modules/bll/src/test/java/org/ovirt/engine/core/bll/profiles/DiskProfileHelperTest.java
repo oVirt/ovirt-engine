@@ -22,13 +22,16 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.ovirt.engine.core.bll.ValidationResult;
+import org.ovirt.engine.core.common.businessentities.StorageDomainStatic;
 import org.ovirt.engine.core.common.businessentities.aaa.DbUser;
 import org.ovirt.engine.core.common.businessentities.profiles.DiskProfile;
 import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
 import org.ovirt.engine.core.common.businessentities.storage.ImageStatus;
+import org.ovirt.engine.core.common.businessentities.storage.StorageType;
 import org.ovirt.engine.core.common.errors.EngineMessage;
 import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.dao.PermissionDao;
+import org.ovirt.engine.core.dao.StorageDomainStaticDao;
 import org.ovirt.engine.core.dao.profiles.DiskProfileDao;
 import org.ovirt.engine.core.utils.RandomUtils;
 
@@ -45,6 +48,9 @@ public class DiskProfileHelperTest {
 
     @Mock
     private PermissionDao permissionDao;
+
+    @Mock
+    private StorageDomainStaticDao storageDomainStaticDao;
 
     @Spy
     @InjectMocks
@@ -117,6 +123,30 @@ public class DiskProfileHelperTest {
         map.put(diskImage, STORAGE_DOMAIN_1);
         assertThat(diskProfileHelper.setAndValidateDiskProfiles(map, dbUser), failsWith(EngineMessage
                 .ACTION_TYPE_DISK_PROFILE_NOT_FOUND_FOR_STORAGE_DOMAIN));
+    }
+
+    @Test
+    public void storageDomainWithoutDiskProfilesFailureTest() {
+        mockStorageDomainWithoutProfiles(StorageType.NFS);
+        map.put(diskImage, STORAGE_DOMAIN_1);
+        assertThat(diskProfileHelper.setAndValidateDiskProfiles(map, dbUser),
+                failsWith(EngineMessage.USER_NOT_AUTHORIZED_TO_ATTACH_DISK_PROFILE));
+    }
+
+    @Test
+    public void managedBlockStorageDomainWithoutDiskProfilesTest() {
+        mockStorageDomainWithoutProfiles(StorageType.MANAGED_BLOCK_STORAGE);
+        map.put(diskImage, STORAGE_DOMAIN_1);
+        assertEquals(ValidationResult.VALID, diskProfileHelper.setAndValidateDiskProfiles(map, dbUser));
+        assertEquals(null, diskImage.getDiskProfileId());
+    }
+
+    private void mockStorageDomainWithoutProfiles(StorageType storageType) {
+        StorageDomainStatic storageDomain = new StorageDomainStatic();
+        storageDomain.setId(STORAGE_DOMAIN_1);
+        storageDomain.setStorageType(storageType);
+        doReturn(storageDomain).when(storageDomainStaticDao).get(STORAGE_DOMAIN_1);
+        doReturn(Collections.emptyList()).when(diskProfileDao).getAllForStorageDomain(STORAGE_DOMAIN_1);
     }
 
 }

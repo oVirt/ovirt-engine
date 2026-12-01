@@ -16,14 +16,17 @@ import javax.inject.Singleton;
 import org.ovirt.engine.core.bll.ValidationResult;
 import org.ovirt.engine.core.common.VdcObjectType;
 import org.ovirt.engine.core.common.businessentities.ActionGroup;
+import org.ovirt.engine.core.common.businessentities.StorageDomainStatic;
 import org.ovirt.engine.core.common.businessentities.aaa.DbUser;
 import org.ovirt.engine.core.common.businessentities.profiles.DiskProfile;
 import org.ovirt.engine.core.common.businessentities.storage.DiskContentType;
 import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
 import org.ovirt.engine.core.common.businessentities.storage.DiskStorageType;
+import org.ovirt.engine.core.common.businessentities.storage.StorageType;
 import org.ovirt.engine.core.common.errors.EngineMessage;
 import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.dao.PermissionDao;
+import org.ovirt.engine.core.dao.StorageDomainStaticDao;
 import org.ovirt.engine.core.dao.profiles.DiskProfileDao;
 import org.ovirt.engine.core.di.Injector;
 import org.slf4j.Logger;
@@ -39,6 +42,9 @@ public class DiskProfileHelper {
 
     @Inject
     private PermissionDao permissionDao;
+
+    @Inject
+    private StorageDomainStaticDao storageDomainStaticDao;
 
     public DiskProfile createDiskProfile(Guid storageDomainId, String name) {
         DiskProfile profile = new DiskProfile();
@@ -72,6 +78,10 @@ public class DiskProfileHelper {
                 if (diskProfilesList == null) {
                     diskProfilesList = diskProfileDao.getAllForStorageDomain(storageDomainId);
                     storageDiskProfilesMap.put(storageDomainId, diskProfilesList);
+                }
+                // Managed block storage domains have no disk profiles - leave diskProfileId null.
+                if (diskProfilesList.isEmpty() && isManagedBlockStorageDomain(storageDomainId)) {
+                    continue;
                 }
                 // Set Disk Profile according to permissions
                 if (!updateDiskProfileForBackwardCompatibility(diskImage,
@@ -152,6 +162,11 @@ public class DiskProfileHelper {
                         ActionGroup.ATTACH_DISK_PROFILE,
                         diskProfile.getId(),
                         VdcObjectType.DiskProfile) != null;
+    }
+
+    private boolean isManagedBlockStorageDomain(Guid storageDomainId) {
+        StorageDomainStatic storageDomain = storageDomainStaticDao.get(storageDomainId);
+        return storageDomain != null && storageDomain.getStorageType() == StorageType.MANAGED_BLOCK_STORAGE;
     }
 
     private boolean shouldSetDiskProfileOnImage(DiskImage diskImage) {

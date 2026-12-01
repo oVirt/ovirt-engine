@@ -98,6 +98,10 @@ public class ImageTransferMapper {
                 return ImageTransferPhase.INITIALIZING;
             case TRANSFERRING:
                 return ImageTransferPhase.TRANSFERRING;
+            case CONVERTING:
+                // The API has no converting phase. The client already finalized the transfer and waits for
+                // FINISHED_SUCCESS / FINISHED_FAILURE, so report the conversion as part of finalizing.
+                return ImageTransferPhase.FINALIZING_SUCCESS;
             case RESUMING:
                 return ImageTransferPhase.RESUMING;
             case PAUSED_SYSTEM:

@@ -1,6 +1,7 @@
 package org.ovirt.engine.core.bll.storage.disk.image;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -298,6 +299,27 @@ public class TransferDiskImageCommandTest extends BaseCommandTest {
         inOrder = inOrder(params, transferImageCommand);
         inOrder.verify(params).setTransferSize(anyLong());
         inOrder.verify(transferImageCommand).persistCommand(any(), anyBoolean());
+    }
+
+    @Test
+    public void testRawUploadToCowDiskNeedsNoConversion() {
+        // A RAW file uploaded into a COW disk (e.g. incremental backup enabled) is written through NBD,
+        // so the disk keeps its format and no post-upload conversion is requested.
+        initReadyImageForUpload();
+        transferImageCommand.getParameters().setTransferType(TransferType.Upload);
+        transferImageCommand.getParameters().setVolumeFormat(VolumeFormat.RAW);
+
+        assertFalse(transferImageCommand.needsConversionAfterUpload());
+        assertEquals(ImageTransferBackend.NBD, transferImageCommand.getTransferBackend());
+    }
+
+    @Test
+    public void testNoConversionOutsideManagedBlockStorage() {
+        transferImageCommand.getParameters().setTransferType(TransferType.Upload);
+        transferImageCommand.getParameters().setSourceVolumeFormat(VolumeFormat.COW);
+        transferImageCommand.getParameters().setVolumeFormat(VolumeFormat.RAW);
+
+        assertFalse(transferImageCommand.needsConversionAfterUpload());
     }
 
     /**********

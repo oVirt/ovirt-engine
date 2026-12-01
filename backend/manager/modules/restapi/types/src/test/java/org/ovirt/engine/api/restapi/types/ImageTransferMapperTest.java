@@ -29,8 +29,15 @@ public class ImageTransferMapperTest extends AbstractInvertibleMappingTest<Image
     @ParameterizedTest
     @EnumSource(value = org.ovirt.engine.core.common.businessentities.storage.ImageTransferPhase.class)
     public void testPhasesCorrelation(org.ovirt.engine.core.common.businessentities.storage.ImageTransferPhase phase) {
-
-        // IllegalArgumentException will be thrown if the phase can't be parsed
-        ImageTransferPhase.valueOf(phase.name());
+        org.ovirt.engine.core.common.businessentities.storage.ImageTransfer entity =
+                new org.ovirt.engine.core.common.businessentities.storage.ImageTransfer();
+        entity.setPhase(phase);
+        ImageTransfer model = ImageTransferMapper.map(entity, null);
+        // The REST API has no converting phase, the conversion is reported as part of finalizing
+        ImageTransferPhase expected =
+                phase == org.ovirt.engine.core.common.businessentities.storage.ImageTransferPhase.CONVERTING
+                        ? ImageTransferPhase.FINALIZING_SUCCESS
+                        : ImageTransferPhase.valueOf(phase.name());
+        assertEquals(expected, model.getPhase());
     }
 }

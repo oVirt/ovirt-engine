@@ -220,7 +220,7 @@ public class ManagedBlockStorageCommandUtil {
         DisconnectManagedBlockStorageDeviceParameters parameters =
                 new DisconnectManagedBlockStorageDeviceParameters();
         parameters.setStorageDomainId(findManagedBlockStorageDomainId(disk));
-        parameters.setDiskId(disk.getId());
+        parameters.setDiskId(disk.getImageId());
         parameters.setVdsId(vdsId);
 
         ActionReturnValue returnValue =
