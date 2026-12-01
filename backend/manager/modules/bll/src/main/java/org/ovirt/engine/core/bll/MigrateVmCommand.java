@@ -916,6 +916,10 @@ public class MigrateVmCommand<T extends MigrateVmParameters> extends RunVmComman
             return false;
         }
 
+        if (!validate(vmValidator.vmMdevDevicesMigratable())) {
+            return false;
+        }
+
         if (!FeatureSupported.isMigrationSupported(getCluster().getArchitecture(), getCluster().getCompatibilityVersion())) {
             return failValidation(EngineMessage.MIGRATION_IS_NOT_SUPPORTED);
         }
