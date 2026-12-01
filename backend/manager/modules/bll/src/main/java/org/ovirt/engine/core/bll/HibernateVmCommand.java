@@ -234,6 +234,10 @@ public class HibernateVmCommand<T extends VmOperationParameterBase> extends VmOp
             return false;
         }
 
+        if (!validate(vmValidator.vmMdevDevicesMigratable())) {
+            return false;
+        }
+
         // we block hibernating a vm in preview mode because there is a bug that
         // would result in keeping the hibernation metadata volume
         if (!validate(snapshotsValidator.vmNotInPreview(getVm().getId()))) {

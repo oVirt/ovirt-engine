@@ -9,6 +9,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -25,6 +26,7 @@ import org.ovirt.engine.core.common.businessentities.ArchitectureType;
 import org.ovirt.engine.core.common.businessentities.BiosType;
 import org.ovirt.engine.core.common.businessentities.ChipsetType;
 import org.ovirt.engine.core.common.businessentities.Cluster;
+import org.ovirt.engine.core.common.businessentities.HostDevice;
 import org.ovirt.engine.core.common.businessentities.MigrationSupport;
 import org.ovirt.engine.core.common.businessentities.Snapshot.SnapshotType;
 import org.ovirt.engine.core.common.businessentities.VM;
@@ -50,6 +52,7 @@ import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.compat.Version;
 import org.ovirt.engine.core.dao.DiskDao;
 import org.ovirt.engine.core.dao.DiskVmElementDao;
+import org.ovirt.engine.core.dao.HostDeviceDao;
 import org.ovirt.engine.core.dao.SnapshotDao;
 import org.ovirt.engine.core.dao.network.VmNetworkInterfaceDao;
 import org.ovirt.engine.core.dao.network.VnicProfileDao;
@@ -275,6 +278,31 @@ public class VmValidator {
         }
 
         return ValidationResult.VALID;
+    }
+
+    /**
+     * Fails if the VM has a vGPU and its host reports vGPU types that can't be migrated or saved,
+     * such as NVIDIA vGPUs on SR-IOV VFs with the vendor-specific VFIO framework (EL10). Hosts that
+     * don't report migratability keep the previous behavior.
+     */
+    public ValidationResult vmMdevDevicesMigratable() {
+        Guid hostId = vm.getRunOnVds();
+        if (hostId == null || !getVmDeviceUtils().hasMdevDevice(vm.getId())) {
+            return ValidationResult.VALID;
+        }
+        boolean nonMigratable = getHostDeviceDao().getHostDevicesByHostId(hostId).stream()
+                .map(HostDevice::getMdevTypes)
+                .filter(Objects::nonNull)
+                .flatMap(List::stream)
+                .anyMatch(mdevType -> Boolean.FALSE.equals(mdevType.getMigratable()));
+        if (nonMigratable) {
+            return new ValidationResult(EngineMessage.ACTION_TYPE_FAILED_VM_HAS_NON_MIGRATABLE_MDEV_DEVICES);
+        }
+        return ValidationResult.VALID;
+    }
+
+    HostDeviceDao getHostDeviceDao() {
+        return Injector.get(HostDeviceDao.class);
     }
 
     private HostDeviceManager getHostDeviceManager() {
