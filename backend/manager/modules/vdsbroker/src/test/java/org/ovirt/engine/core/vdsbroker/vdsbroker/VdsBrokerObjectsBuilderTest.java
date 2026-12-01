@@ -18,7 +18,9 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.ovirt.engine.core.common.businessentities.HostDevice;
 import org.ovirt.engine.core.common.businessentities.LeaseStatus;
+import org.ovirt.engine.core.common.businessentities.MDevType;
 import org.ovirt.engine.core.common.businessentities.VDS;
 import org.ovirt.engine.core.common.businessentities.VdsCpuUnit;
 import org.ovirt.engine.core.common.businessentities.VmStatistics;
@@ -35,6 +37,33 @@ public class VdsBrokerObjectsBuilderTest {
     private static final Guid IMAGE_ID = Guid.createGuidFromString("ed185868-3f9e-4040-a340-e1a64726ebc0");
     private static final Guid VM_ID = Guid.createGuidFromString("71ca53fb-c223-4b31-926d-de1c2ab0b0a9");
     private static final String DEFAULT_VALUE = "0.00";
+
+    @Test
+    public void testBuildHostDevicesMdevMigratable() {
+        Map<String, Object> vfTypes = new HashMap<>();
+        vfTypes.put("nvidia-593", Map.of(VdsProperties.MDEV_NAME, "NVIDIA A10-4Q",
+                VdsProperties.MDEV_AVAILABLE_INSTANCES, "1",
+                VdsProperties.MDEV_MIGRATABLE, false));
+        Map<String, Object> mdevTypes = new HashMap<>();
+        mdevTypes.put("nvidia-22", Map.of(VdsProperties.MDEV_AVAILABLE_INSTANCES, "4"));
+        Map<String, Map<String, Map<String, Object>>> devices = new HashMap<>();
+        devices.put("pci_0000_17_00_4", Map.of(VdsProperties.PARAMS, Map.of(
+                VdsProperties.CAPABILITY, "pci", VdsProperties.PARENT_NAME, "computer",
+                VdsProperties.MDEV, vfTypes)));
+        devices.put("pci_0000_3b_00_0", Map.of(VdsProperties.PARAMS, Map.of(
+                VdsProperties.CAPABILITY, "pci", VdsProperties.PARENT_NAME, "computer",
+                VdsProperties.MDEV, mdevTypes)));
+
+        Map<String, Boolean> migratable = new HashMap<>();
+        for (HostDevice device : vdsBrokerObjectsBuilder.buildHostDevices(devices)) {
+            for (MDevType mdevType : device.getMdevTypes()) {
+                migratable.put(mdevType.getName(), mdevType.getMigratable());
+            }
+        }
+        assertEquals(Boolean.FALSE, migratable.get("nvidia-593"));
+        assertTrue(migratable.containsKey("nvidia-22"));
+        assertNull(migratable.get("nvidia-22"));
+    }
 
     @Test
     public void testDisksUsages() {

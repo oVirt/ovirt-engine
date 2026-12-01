@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import static org.ovirt.engine.core.bll.validator.ValidationResultMatchers.failsWith;
 import static org.ovirt.engine.core.bll.validator.ValidationResultMatchers.isValid;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -30,6 +31,8 @@ import org.mockito.quality.Strictness;
 import org.ovirt.engine.core.bll.BaseCommandTest;
 import org.ovirt.engine.core.bll.utils.VmDeviceUtils;
 import org.ovirt.engine.core.common.businessentities.ArchitectureType;
+import org.ovirt.engine.core.common.businessentities.HostDevice;
+import org.ovirt.engine.core.common.businessentities.MDevType;
 import org.ovirt.engine.core.common.businessentities.VM;
 import org.ovirt.engine.core.common.businessentities.network.VmNetworkInterface;
 import org.ovirt.engine.core.common.businessentities.network.VnicProfile;
@@ -45,6 +48,7 @@ import org.ovirt.engine.core.common.utils.exceptions.InitializationException;
 import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.compat.Version;
 import org.ovirt.engine.core.dao.DiskVmElementDao;
+import org.ovirt.engine.core.dao.HostDeviceDao;
 import org.ovirt.engine.core.dao.network.VmNetworkInterfaceDao;
 import org.ovirt.engine.core.dao.network.VnicProfileDao;
 import org.ovirt.engine.core.utils.InjectedMock;
@@ -111,6 +115,9 @@ public class VmValidatorTest extends BaseCommandTest {
 
     @Mock
     private OsRepository osRepository;
+
+    @Mock
+    private HostDeviceDao hostDeviceDao;
 
     @BeforeEach
     public void setUp() throws InitializationException {
@@ -281,6 +288,47 @@ public class VmValidatorTest extends BaseCommandTest {
         doReturn(vmDeviceUtils).when(validator).getVmDeviceUtils();
         assertThat(validator.vmNotUsingMdevTypeHook(),
                 failsWith(EngineMessage.ACTION_TYPE_FAILED_VM_USES_MDEV_TYPE_HOOK));
+    }
+
+    private void mockMdevHost(boolean vmHasMdev, Boolean... migratable) {
+        vm.setRunOnVds(Guid.newGuid());
+        doReturn(vmHasMdev).when(vmDeviceUtils).hasMdevDevice(any());
+        doReturn(vmDeviceUtils).when(validator).getVmDeviceUtils();
+        HostDevice gpu = new HostDevice();
+        List<MDevType> mdevTypes = new ArrayList<>();
+        for (Boolean m : migratable) {
+            MDevType mdevType = new MDevType("nvidia-593", "NVIDIA A10-4Q", 1, null);
+            mdevType.setMigratable(m);
+            mdevTypes.add(mdevType);
+        }
+        gpu.setMdevTypes(mdevTypes);
+        doReturn(Arrays.asList(gpu, new HostDevice())).when(hostDeviceDao).getHostDevicesByHostId(vm.getRunOnVds());
+        doReturn(hostDeviceDao).when(validator).getHostDeviceDao();
+    }
+
+    @Test
+    public void testVmMdevDevicesMigratableWithoutMdev() {
+        mockMdevHost(false, false);
+        assertThat(validator.vmMdevDevicesMigratable(), isValid());
+    }
+
+    @Test
+    public void testVmMdevDevicesMigratableUnreported() {
+        mockMdevHost(true, (Boolean) null);
+        assertThat(validator.vmMdevDevicesMigratable(), isValid());
+    }
+
+    @Test
+    public void testVmMdevDevicesMigratable() {
+        mockMdevHost(true, true);
+        assertThat(validator.vmMdevDevicesMigratable(), isValid());
+    }
+
+    @Test
+    public void testVmMdevDevicesNotMigratable() {
+        mockMdevHost(true, null, false);
+        assertThat(validator.vmMdevDevicesMigratable(),
+                failsWith(EngineMessage.ACTION_TYPE_FAILED_VM_HAS_NON_MIGRATABLE_MDEV_DEVICES));
     }
 
     private void validateVMPluggedDisksWithReservationStatus(boolean vmHasDisksPluggedWithReservation) {

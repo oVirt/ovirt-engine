@@ -2743,6 +2743,7 @@ public class VdsBrokerObjectsBuilder {
             Integer availableInstances = null;
             String description = null;
             String humanReadableName = null;
+            Boolean migratable = null;
             if (mDevParams.get(mDevName) instanceof Map) {
                 Map<String, Object> mDevParam = (Map<String, Object>) mDevParams.get(mDevName);
                 if (mDevParam.containsKey(VdsProperties.MDEV_AVAILABLE_INSTANCES)) {
@@ -2758,8 +2759,13 @@ public class VdsBrokerObjectsBuilder {
                 if (mDevParam.containsKey(VdsProperties.MDEV_NAME)) {
                     humanReadableName = mDevParam.get(VdsProperties.MDEV_NAME).toString();
                 }
+                if (mDevParam.containsKey(VdsProperties.MDEV_MIGRATABLE)) {
+                    migratable = Boolean.valueOf(mDevParam.get(VdsProperties.MDEV_MIGRATABLE).toString());
+                }
             }
-            mdevs.add(new MDevType(mDevName, humanReadableName, availableInstances, description));
+            MDevType mdevType = new MDevType(mDevName, humanReadableName, availableInstances, description);
+            mdevType.setMigratable(migratable);
+            mdevs.add(mdevType);
         }
         return mdevs;
     }
