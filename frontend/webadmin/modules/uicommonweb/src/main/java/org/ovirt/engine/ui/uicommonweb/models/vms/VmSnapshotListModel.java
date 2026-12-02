@@ -247,6 +247,8 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
 
         if (getEntity() != null) {
             getSearchCommand().execute();
+        } else {
+            updateActionAvailability();
         }
     }
 
@@ -595,7 +597,11 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
     private void confirmClone(Runnable callback) {
         ConfirmationModelChain chain = new ConfirmationModelChain();
         chain.addConfirmation(createConfirmClone());
-        chain.execute(this, callback);
+        chain.execute(this, () -> {
+            if (getEntity() != null) {
+                callback.run();
+            }
+        });
     }
 
     private void cloneTemplate() {
@@ -851,12 +857,12 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
         List<VM> vmList = vm != null ? Collections.singletonList(vm) : Collections.emptyList();
 
         boolean isVmDown = vm != null && vm.getStatus() == VMStatus.Down;
-        boolean isVmDownOrSuspended = vm != null && vm.getStatus() == VMStatus.Down || vm != null && vm.getStatus() == VMStatus.Suspended;
+        boolean isVmDownOrSuspended = vm != null && vm.getStatus().isDownOrSuspended();
         boolean isVmImageLocked = vm != null && vm.getStatus() == VMStatus.ImageLocked;
         boolean isVmQualifiedForSnapshotMerge = vm != null && vm.getStatus().isQualifiedForSnapshotMerge();
         boolean isPreviewing = getItems().stream().anyMatch(s -> s.getStatus() == SnapshotStatus.IN_PREVIEW);
         boolean isLocked = getItems().stream().anyMatch(s -> s.getStatus() == SnapshotStatus.LOCKED);
-        boolean isSelected = snapshot != null && snapshot.getType() == SnapshotType.REGULAR;
+        boolean isSelected = vm != null && snapshot != null && snapshot.getType() == SnapshotType.REGULAR;
         boolean isStateless = getItems().stream().anyMatch(s -> s.getType() == SnapshotType.STATELESS);
         boolean isVmConfigurationBroken = snapshot != null && snapshot.isVmConfigurationBroken();
         boolean isManaged = vm != null && vm.isManaged();
