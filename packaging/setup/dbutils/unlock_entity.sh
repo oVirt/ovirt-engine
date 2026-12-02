@@ -112,8 +112,7 @@ query_vm() {
 				a.image_group_id = c.device_id and
 				b.vm_guid = c.vm_id and
 				imagestatus = ${LOCKED} and
-				entity_type ilike 'VM' and
-				is_plugged;
+				entity_type ilike 'VM';
 
 			select
 				vm_name as vm_name,
@@ -147,8 +146,7 @@ query_template() {
 				a.image_group_id = c.device_id and
 				b.vm_guid = c.vm_id and
 				imagestatus = ${LOCKED} and
-				entity_type ilike 'TEMPLATE' and
-				is_plugged;
+				entity_type ilike 'TEMPLATE';
 		"
 }
 
@@ -161,14 +159,11 @@ query_disk() {
 				vm_id,
 				disk_id
 			from
-				base_disks a,
-				images b,
-				vm_device c
+				base_disks a
+				join images b on a.disk_id = b.image_group_id
+				left join vm_device c on b.image_group_id = c.device_id
 			where
-				a.disk_id = b.image_group_id and
-				b.image_group_id = c.device_id and
-				imagestatus = ${LOCKED} and
-				is_plugged;
+				imagestatus = ${LOCKED};
 		"
 }
 
