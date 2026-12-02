@@ -109,4 +109,17 @@ public class ImageDaoTest extends BaseGenericDaoTestCase<Guid, Image, ImageDao> 
             assertEquals(ImageStatus.LOCKED, diskImage.getImageStatus());
         }
     }
+
+    @Test
+    public void unlockImagesPreservesIllegalImagesInGroup() {
+        Guid groupId = existingEntity.getDiskId();
+        Guid parentId = existingEntity.getParentId();
+        dao.updateStatus(EXISTING_IMAGE_ID, ImageStatus.LOCKED);
+        dao.updateStatus(parentId, ImageStatus.ILLEGAL);
+
+        dao.unlockImagesByImageGroupId(groupId);
+
+        assertEquals(ImageStatus.OK, dao.get(EXISTING_IMAGE_ID).getStatus());
+        assertEquals(ImageStatus.ILLEGAL, dao.get(parentId).getStatus());
+    }
 }

@@ -163,19 +163,21 @@ public class RemoveSnapshotCommand<T extends RemoveSnapshotParameters> extends V
             return;
         }
 
+        getParameters().setImageGroupIds(getSourceImages().stream()
+                .map(DiskImage::getId)
+                .collect(Collectors.toList()));
         lockSnapshot(snapshot);
+        getParameters().setPreserveImageLocks(getParameters().isNeedsLocking());
         freeLock();
 
         getParameters().setEntityInfo(new EntityInfo(VdcObjectType.VM, getVmId()));
 
         boolean useTaskManagerToRemoveMemory = false;
         if (snapshotHasImages) {
+            // A child can remove its source before recovery. Save the groups we locked first.
+            persistCommand(getParameters().getParentCommand(), true);
             removeImages();
-
-            if (getSnapshotActionType() == ActionType.RemoveSnapshotSingleDiskLive) {
-                persistCommand(getParameters().getParentCommand(), true);
-                useTaskManagerToRemoveMemory = true;
-            }
+            useTaskManagerToRemoveMemory = getSnapshotActionType() == ActionType.RemoveSnapshotSingleDiskLive;
         }
 
         if (removeSnapshotMemory) {
@@ -212,9 +214,7 @@ public class RemoveSnapshotCommand<T extends RemoveSnapshotParameters> extends V
     private void removeImages() {
         List<CinderDisk> cinderDisks = new ArrayList<>();
         List <ManagedBlockStorageDisk> managedBlockDisks = new ArrayList<>();
-        List<Guid> imageIdsToUnlock = new ArrayList<>();
         for (final DiskImage source : getSourceImages()) {
-            imageIdsToUnlock.add(source.getId());
 
             if (source.getDiskStorageType() == DiskStorageType.MANAGED_BLOCK_STORAGE) {
                 managedBlockDisks.add((ManagedBlockStorageDisk) source);
@@ -259,7 +259,6 @@ public class RemoveSnapshotCommand<T extends RemoveSnapshotParameters> extends V
         }
 
         managedBlockDisks.forEach(this::removeManagedBlockSnapshot);
-        getParameters().setImageGroupIds(imageIdsToUnlock);
     }
 
     private void removeManagedBlockSnapshot(ManagedBlockStorageDisk disk) {
@@ -287,8 +286,8 @@ public class RemoveSnapshotCommand<T extends RemoveSnapshotParameters> extends V
             snapshotDao.updateStatus(getParameters().getSnapshotId(), SnapshotStatus.LOCKED);
             getCompensationContext().stateChanged();
             if (getParameters().isNeedsLocking()) {
-                getSourceImages().forEach(diskImage ->
-                        imageDao.updateStatusOfImagesByImageGroupId(diskImage.getId(), ImageStatus.LOCKED));
+                getParameters().getImageGroupIds().forEach(id ->
+                        imageDao.updateStatusOfImagesByImageGroupId(id, ImageStatus.LOCKED));
             }
             return null;
         });
@@ -303,6 +302,7 @@ public class RemoveSnapshotCommand<T extends RemoveSnapshotParameters> extends V
         parameters.setEntityInfo(getParameters().getEntityInfo());
         parameters.setParentParameters(getParameters());
         parameters.setParentCommand(getActionType());
+        parameters.setLeaveLocked(getParameters().isPreserveImageLocks());
         parameters.setCommandType(snapshotActionType);
         parameters.setVdsId(getVm().getRunOnVds());
         parameters.setEndProcedure(EndProcedure.COMMAND_MANAGED);
@@ -316,6 +316,7 @@ public class RemoveSnapshotCommand<T extends RemoveSnapshotParameters> extends V
         removeCinderSnapshotParams.setStorageDomainId(disk.getStorageIds().get(0));
         removeCinderSnapshotParams.setParentCommand(getActionType());
         removeCinderSnapshotParams.setParentParameters(getParameters());
+        removeCinderSnapshotParams.setLeaveLocked(getParameters().isPreserveImageLocks());
         return removeCinderSnapshotParams;
     }
 
@@ -613,23 +614,23 @@ public class RemoveSnapshotCommand<T extends RemoveSnapshotParameters> extends V
 
     @Override
     public void endWithFailure() {
-        // Some Live Merge failure cases leave a subset of images illegal;
-        // They should remain illegal while the other images on the chain are unlocked.
-        getSourceImages().stream()
-                .map(disk -> diskImageDao.getAllSnapshotsForImageGroup(disk.getId()))
-                .forEach(snapshotDisks -> {
-                    snapshotDisks.stream()
-                            .filter(snapshotDisk -> snapshotDisk.getImageStatus() == ImageStatus.LOCKED)
-                            .forEach(snapshotDisk -> imageDao.updateStatus(snapshotDisk.getImageId(), ImageStatus.OK));
-                });
+        if (getParameters().isPreserveImageLocks()) {
+            // A completed sibling may no longer be in the snapshot, but its lock is still ours.
+            getParameters().getImageGroupIds().forEach(imageDao::unlockImagesByImageGroupId);
+        } else {
+            getSourceImages().forEach(image -> imageDao.unlockImagesByImageGroupId(image.getId()));
+        }
         super.endWithFailure();
     }
 
     @Override
     public void endSuccessfully() {
-        getParameters().getImageGroupIds().forEach(id -> {
-            imageDao.updateStatusOfImagesByImageGroupId(id, ImageStatus.OK);
-        });
+        if (getParameters().isPreserveImageLocks()) {
+            getParameters().getImageGroupIds().forEach(imageDao::unlockImagesByImageGroupId);
+        } else {
+            getParameters().getImageGroupIds().forEach(id ->
+                    imageDao.updateStatusOfImagesByImageGroupId(id, ImageStatus.OK));
+        }
         super.endSuccessfully();
     }
 }

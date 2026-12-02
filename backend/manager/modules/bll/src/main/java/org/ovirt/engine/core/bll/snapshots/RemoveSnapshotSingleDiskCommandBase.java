@@ -246,7 +246,9 @@ public abstract class RemoveSnapshotSingleDiskCommandBase<T extends ImagesContai
         }
         topImage.setSize(baseImage.getSize());
         topImage.setActualSizeInBytes(imageFromVdsm.getActualSizeInBytes());
-        topImage.setImageStatus(ImageStatus.OK);
+        if (!getParameters().isLeaveLocked()) {
+            topImage.setImageStatus(ImageStatus.OK);
+        }
         baseDiskDao.update(topImage);
         imageDao.update(topImage.getImage());
         updateDiskImageDynamic(imageFromVdsm, topImage);
