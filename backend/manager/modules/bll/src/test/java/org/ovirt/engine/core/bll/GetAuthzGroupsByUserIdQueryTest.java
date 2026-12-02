@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -20,6 +21,7 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
+import org.ovirt.engine.api.extensions.Base;
 import org.ovirt.engine.core.bll.aaa.DirectoryUtils;
 import org.ovirt.engine.core.common.businessentities.aaa.AuthzGroup;
 import org.ovirt.engine.core.common.businessentities.aaa.DbGroup;
@@ -29,6 +31,7 @@ import org.ovirt.engine.core.common.utils.Pair;
 import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.dao.DbGroupDao;
 import org.ovirt.engine.core.dao.DbUserDao;
+import org.ovirt.engine.core.extensions.mgr.ExtensionProxy;
 import org.ovirt.engine.core.utils.EngineLocalConfig;
 
 class GetAuthzGroupsByUserIdQueryTest extends
@@ -36,7 +39,7 @@ class GetAuthzGroupsByUserIdQueryTest extends
 
     private static final Guid USER_ID = Guid.newGuid();
     private static final Guid OTHER_USER_ID = Guid.newGuid();
-    private static final String DOMAIN = "keycloak-authz";
+    private static final String DOMAIN = "custom-authz";
 
     @Mock
     private DbUserDao dbUserDao;
@@ -57,6 +60,7 @@ class GetAuthzGroupsByUserIdQueryTest extends
         when(dbUserDao.get(USER_ID)).thenReturn(requestedUser);
         when(getUser().getId()).thenReturn(USER_ID);
         when(getUser().getGroupIds()).thenReturn(Collections.emptyList());
+        doReturn(List.of(extension(DOMAIN, "aaa.misc.http.authz"))).when(getQuery()).getLoadedExtensions();
     }
 
     @Test
@@ -182,6 +186,27 @@ class GetAuthzGroupsByUserIdQueryTest extends
         assertDirectoryLookup(requestedUser);
     }
 
+    @Test
+    void selfQueryWithLiveProviderRetainsDirectoryLookup() {
+        doReturn(List.of(extension(DOMAIN, "aaa.jdbc.authz"), extension("keycloak-authz", "aaa.misc.http.authz")))
+                .when(getQuery()).getLoadedExtensions();
+
+        assertDirectoryLookup(requestedUser);
+    }
+
+    @Test
+    void selfQueryWithLiveProviderPreservesEmptyDirectoryMembership() {
+        doReturn(List.of(extension(DOMAIN, "aaa.jdbc.authz"))).when(getQuery()).getLoadedExtensions();
+        when(getUser().getGroupIds()).thenReturn(Collections.singletonList(Guid.newGuid()));
+        doReturn(Collections.emptyList()).when(getQuery()).getDirectoryUser(requestedUser);
+
+        getQuery().executeQueryCommand();
+
+        assertTrue(result().isEmpty());
+        verify(getQuery()).getDirectoryUser(requestedUser);
+        verifyNoInteractions(dbGroupDao);
+    }
+
     private void assertOtherUserUsesDirectory() {
         DbUser otherUser = user(OTHER_USER_ID);
         when(getQueryParameters().getId()).thenReturn(OTHER_USER_ID);
@@ -219,6 +244,13 @@ class GetAuthzGroupsByUserIdQueryTest extends
         user.setId(id);
         user.setDomain(DOMAIN);
         return user;
+    }
+
+    private static ExtensionProxy extension(String instanceName, String extensionName) {
+        ExtensionProxy extension = new ExtensionProxy(null, null);
+        extension.getContext().put(Base.ContextKeys.INSTANCE_NAME, instanceName);
+        extension.getContext().put(Base.ContextKeys.EXTENSION_NAME, extensionName);
+        return extension;
     }
 
     private static DbGroup group(String externalId, String domain, String namespace, String name) {
