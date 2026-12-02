@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import org.ovirt.engine.core.common.ActionUtils;
@@ -594,31 +595,52 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
         setWindow(null);
     }
 
-    private void confirmClone(Runnable callback) {
+    private void confirmClone(Consumer<Guid> callback) {
+        Guid snapshotId = getSelectedCloneSourceId();
+        if (snapshotId == null) {
+            return;
+        }
         ConfirmationModelChain chain = new ConfirmationModelChain();
         chain.addConfirmation(createConfirmClone());
         chain.execute(this, () -> {
-            if (getEntity() != null) {
-                callback.run();
+            if (snapshotId.equals(getSelectedCloneSourceId())) {
+                callback.accept(snapshotId);
             }
         });
     }
 
-    private void cloneTemplate() {
+    private Guid getSelectedCloneSourceId() {
         Snapshot snapshot = getSelectedItem();
-        if (snapshot == null) {
-            return;
+        if (snapshot == null || getEntity() == null || !getEntity().getId().equals(snapshot.getVmId())) {
+            return null;
         }
+        return snapshot.getId();
+    }
 
+    private boolean canContinueClone(UnitVmModel model, Guid snapshotId) {
+        if (getWindow() != model) {
+            return false;
+        }
+        if (!snapshotId.equals(getSelectedCloneSourceId())) {
+            cancel();
+            return false;
+        }
+        return true;
+    }
+
+    private void cloneTemplate(Guid snapshotId) {
         if (getWindow() != null) {
             return;
         }
 
-        final UnitVmModel model = new UnitVmModel(createNewTemplateBehavior(snapshot.getId()), this);
+        final UnitVmModel model = new UnitVmModel(createNewTemplateBehavior(snapshotId), this);
         setWindow(model);
         model.startProgress();
 
         AsyncDataProvider.getInstance().getVmConfigurationBySnapshot(new AsyncQuery<>(vm -> {
+            if (!canContinueClone(model, snapshotId)) {
+                return;
+            }
             NewTemplateVmModelBehavior behavior = (NewTemplateVmModelBehavior) model.getBehavior();
             behavior.setVm(vm);
 
@@ -637,7 +659,7 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
 
             model.getCommands().add(UICommand.createCancelUiCommand("Cancel", VmSnapshotListModel.this)); //$NON-NLS-1$
             model.stopProgress();
-        }), snapshot.getId());
+        }), snapshotId);
     }
 
     protected NewTemplateVmModelBehavior createNewTemplateBehavior(Guid snapshotId) {
@@ -647,9 +669,8 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
     private void onCloneTemplate() {
         final UnitVmModel model = (UnitVmModel) getWindow();
         NewTemplateVmModelBehavior behavior = (NewTemplateVmModelBehavior) model.getBehavior();
-        Snapshot snapshot = getSelectedItem();
-        if (snapshot == null) {
-            cancel();
+        Guid snapshotId = behavior.getSnapshotId();
+        if (!canContinueClone(model, snapshotId)) {
             return;
         }
 
@@ -658,13 +679,16 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
         if (!model.validate(false)) {
             model.setIsValid(false);
         } else if (model.getIsSubTemplate().getEntity()) {
-            postNameUniqueCheck(vm);
+            postNameUniqueCheck(vm, snapshotId);
         } else {
             String name = model.getName().getEntity();
 
             // Check name uniqueness.
             AsyncDataProvider.getInstance().isTemplateNameUnique(new AsyncQuery<>(
                             isNameUnique -> {
+                                if (!canContinueClone(model, snapshotId)) {
+                                    return;
+                                }
                                 if (!isNameUnique) {
                                     model.getInvalidityReasons().clear();
                                     model.getName()
@@ -676,7 +700,7 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
                                     model.setIsValid(false);
                                     model.fireValidationCompleteEvent();
                                 } else {
-                                    postNameUniqueCheck(vm);
+                                    postNameUniqueCheck(vm, snapshotId);
                                 }
 
                             }),
@@ -684,7 +708,7 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
         }
     }
 
-    private void postNameUniqueCheck(VM vm) {
+    private void postNameUniqueCheck(VM vm, Guid snapshotId) {
         UnitVmModel model = (UnitVmModel) getWindow();
 
         VM newVm = buildVmOnNewTemplate(model, vm);
@@ -693,7 +717,7 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
                 new AddVmTemplateFromSnapshotParameters(newVm.getStaticData(),
                         model.getName().getEntity(),
                         model.getDescription().getEntity(),
-                        getSelectedItem().getId());
+                        snapshotId);
         BuilderExecutor.build(model, parameters, new UnitToAddVmTemplateParametersBuilder());
         model.startProgress();
         Frontend.getInstance().runAction(ActionType.AddVmTemplateFromSnapshot,
@@ -718,27 +742,24 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
         return resultVm;
     }
 
-    private void cloneVM() {
-        Snapshot snapshot = getSelectedItem();
-        if (snapshot == null) {
-            return;
-        }
-
+    private void cloneVM(Guid snapshotId) {
         if (getWindow() != null) {
             return;
         }
 
         VM selectedVm = getEntity();
 
-        UnitVmModel model = new UnitVmModel(new CloneVmFromSnapshotModelBehavior(), this);
-        model.getVmType().setSelectedItem(selectedVm.getVmType());
-        model.setIsAdvancedModeLocalStorageKey("wa_snapshot_dialog");  //$NON-NLS-1$
-        setWindow(model);
+        UnitVmModel unitVmModel = new UnitVmModel(new CloneVmFromSnapshotModelBehavior(snapshotId), this);
+        unitVmModel.getVmType().setSelectedItem(selectedVm.getVmType());
+        unitVmModel.setIsAdvancedModeLocalStorageKey("wa_snapshot_dialog");  //$NON-NLS-1$
+        setWindow(unitVmModel);
 
-        model.startProgress();
+        unitVmModel.startProgress();
 
         AsyncDataProvider.getInstance().getVmConfigurationBySnapshot(new AsyncQuery<>(vm -> {
-            UnitVmModel unitVmModel = (UnitVmModel) getWindow();
+            if (!canContinueClone(unitVmModel, snapshotId)) {
+                return;
+            }
 
             CloneVmFromSnapshotModelBehavior behavior = (CloneVmFromSnapshotModelBehavior) unitVmModel.getBehavior();
             behavior.setVm(vm);
@@ -759,15 +780,14 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
             unitVmModel.getCommands().add(tempVar2);
 
             stopProgress();
-        }), snapshot.getId());
+        }), snapshotId);
     }
 
     private void onCloneVM() {
         UnitVmModel model = (UnitVmModel) getWindow();
         CloneVmFromSnapshotModelBehavior behavior = (CloneVmFromSnapshotModelBehavior) model.getBehavior();
-        Snapshot snapshot = getSelectedItem();
-        if (snapshot == null) {
-            cancel();
+        Guid snapshotId = behavior.getSnapshotId();
+        if (!canContinueClone(model, snapshotId)) {
             return;
         }
 
@@ -782,6 +802,9 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
         // Check name uniqueness.
         AsyncDataProvider.getInstance().isVmNameUnique(new AsyncQuery<>(
                         isNameUnique -> {
+                            if (!canContinueClone(model, snapshotId)) {
+                                return;
+                            }
                             if (!isNameUnique) {
                                 model.getInvalidityReasons().clear();
                                 model.getName()
@@ -793,13 +816,13 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
                                 model.setIsValid(false);
                                 model.fireValidationCompleteEvent();
                             } else {
-                                postNameUniqueCheckVM(vm, snapshot, behavior, model);
+                                postNameUniqueCheckVM(vm, snapshotId, behavior, model);
                             }
                         }),
                 name, model.getSelectedDataCenter().getId());
     }
 
-    private void postNameUniqueCheckVM(VM vm, Snapshot snapshot,
+    private void postNameUniqueCheckVM(VM vm, Guid snapshotId,
                                        CloneVmFromSnapshotModelBehavior behavior, UnitVmModel model) {
         // Save changes.
         buildVmOnClone(model, vm);
@@ -811,7 +834,7 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
                 model.getDisksAllocationModel().getImageToDestinationDomainMap();
 
         AddVmFromSnapshotParameters parameters =
-                new AddVmFromSnapshotParameters(vm.getStaticData(), snapshot.getId());
+                new AddVmFromSnapshotParameters(vm.getStaticData(), snapshotId);
         parameters.setDiskInfoDestinationMap(imageToDestinationDomainMap);
         parameters.setConsoleEnabled(model.getIsConsoleDeviceEnabled().getEntity());
         parameters.setVirtioScsiEnabled(model.getIsVirtioScsiEnabled().getEntity());

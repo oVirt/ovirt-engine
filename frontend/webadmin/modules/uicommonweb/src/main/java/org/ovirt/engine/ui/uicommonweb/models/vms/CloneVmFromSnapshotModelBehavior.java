@@ -3,11 +3,19 @@ package org.ovirt.engine.ui.uicommonweb.models.vms;
 import java.util.ArrayList;
 
 import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
+import org.ovirt.engine.core.compat.Guid;
 
 @SuppressWarnings("unused")
 public class CloneVmFromSnapshotModelBehavior extends ExistingVmModelBehavior {
-    public CloneVmFromSnapshotModelBehavior() {
+    private final Guid snapshotId;
+
+    public CloneVmFromSnapshotModelBehavior(Guid snapshotId) {
         super(null);
+        this.snapshotId = snapshotId;
+    }
+
+    Guid getSnapshotId() {
+        return snapshotId;
     }
 
     @Override

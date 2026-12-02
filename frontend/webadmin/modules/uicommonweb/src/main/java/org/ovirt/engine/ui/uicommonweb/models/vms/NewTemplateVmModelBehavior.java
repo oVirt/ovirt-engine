@@ -52,6 +52,10 @@ public class NewTemplateVmModelBehavior extends VmModelBehaviorBase<UnitVmModel>
         this.snapshotId = snapshotId;
     }
 
+    Guid getSnapshotId() {
+        return snapshotId;
+    }
+
     public void setVm(VM vm) {
         this.vm = vm;
     }
