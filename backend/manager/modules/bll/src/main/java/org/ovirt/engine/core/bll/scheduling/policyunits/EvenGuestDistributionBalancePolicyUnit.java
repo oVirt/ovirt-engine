@@ -77,7 +77,7 @@ public class EvenGuestDistributionBalancePolicyUnit extends EvenDistributionBala
 
         final VDS worstVDS = getWorstVDS(candidateHosts, parameters);
         final int worstVdsOccupiedVmSlots = getOccupiedVmSlots(worstVDS, parameters);
-        if (worstVdsOccupiedVmSlots < highVmCountUtilization) {
+        if (worstVdsOccupiedVmSlots <= highVmCountUtilization) {
             log.info("There is no host with more than {} running guests, no balancing is needed",
                     highVmCountUtilization);
             return Collections.emptyList();
