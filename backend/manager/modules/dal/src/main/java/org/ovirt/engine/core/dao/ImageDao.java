@@ -10,6 +10,8 @@ import org.ovirt.engine.core.compat.Guid;
 public interface ImageDao extends GenericDao<Image, Guid>, StatusAwareDao<Guid, ImageStatus> {
     void updateStatusOfImagesByImageGroupId(Guid imageGroupId, ImageStatus status);
 
+    void unlockImagesByImageGroupId(Guid imageGroupId);
+
     void updateImageVmSnapshotId(Guid id, Guid vmSnapshotId);
 
     void updateImageSize(Guid id, long size);

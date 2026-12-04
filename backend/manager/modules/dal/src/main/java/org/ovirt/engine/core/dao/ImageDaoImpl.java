@@ -113,4 +113,10 @@ public class ImageDaoImpl extends DefaultGenericDao<Image, Guid> implements Imag
                 .addValue("status", status);
         getCallsHandler().executeModification("UpdateStatusOfImagesByImageGroupId", parameterSource);
     }
+
+    @Override
+    public void unlockImagesByImageGroupId(Guid imageGroupId) {
+        getCallsHandler().executeModification("fn_db_unlock_disk",
+                getCustomMapSqlParameterSource().addValue("id", imageGroupId));
+    }
 }

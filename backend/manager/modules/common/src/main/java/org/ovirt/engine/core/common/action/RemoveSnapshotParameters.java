@@ -15,6 +15,9 @@ public class RemoveSnapshotParameters extends VmOperationParameterBase implement
 
     private boolean needsLocking = true;
 
+    // Older commands may already have released the locks on completed disk groups.
+    private boolean preserveImageLocks;
+
     public RemoveSnapshotParameters(Guid snapshotId, Guid vmGuid) {
         super(vmGuid);
         this.snapshotId = snapshotId;
@@ -38,6 +41,14 @@ public class RemoveSnapshotParameters extends VmOperationParameterBase implement
 
     public void setNeedsLocking(boolean needsLocking) {
         this.needsLocking = needsLocking;
+    }
+
+    public boolean isPreserveImageLocks() {
+        return preserveImageLocks;
+    }
+
+    public void setPreserveImageLocks(boolean preserveImageLocks) {
+        this.preserveImageLocks = preserveImageLocks;
     }
 
     public List<Guid> getImageGroupIds() {
