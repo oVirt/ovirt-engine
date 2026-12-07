@@ -27,6 +27,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.ovirt.engine.core.common.action.ActionReturnValue;
+import org.ovirt.engine.core.common.action.ActionType;
 import org.ovirt.engine.core.common.businessentities.Snapshot;
 import org.ovirt.engine.core.common.businessentities.Snapshot.SnapshotStatus;
 import org.ovirt.engine.core.common.businessentities.Snapshot.SnapshotType;
@@ -34,7 +36,11 @@ import org.ovirt.engine.core.common.businessentities.VM;
 import org.ovirt.engine.core.common.businessentities.VMStatus;
 import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.ui.frontend.AsyncQuery;
+import org.ovirt.engine.ui.frontend.Frontend;
 import org.ovirt.engine.ui.uicommonweb.UICommand;
+import org.ovirt.engine.ui.uicommonweb.models.Model;
+import org.ovirt.engine.ui.uicompat.FrontendActionAsyncResult;
+import org.ovirt.engine.ui.uicompat.IFrontendActionAsyncCallback;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -48,6 +54,9 @@ public class VmSnapshotListModelTest extends BaseVmListModelTest {
 
     @Captor
     ArgumentCaptor<AsyncQuery<VM>> configuration;
+
+    @Captor
+    ArgumentCaptor<IFrontendActionAsyncCallback> templateCreation;
 
     @BeforeEach
     public void setUp() {
@@ -155,6 +164,33 @@ public class VmSnapshotListModelTest extends BaseVmListModelTest {
         nameCheck.getValue().getAsyncCallback().onSuccess(true);
 
         assertNull(snapshots.getWindow());
+    }
+
+    @Test
+    void completingTemplateCloneLeavesReplacementDialogOpen() {
+        VmSnapshotListModel snapshots = new VmSnapshotListModel();
+        VM vm = new VM();
+        snapshots.setEntity(vm);
+        Snapshot original = regularSnapshot(SnapshotStatus.OK);
+        snapshots.setItems(Collections.singletonList(original));
+        NewTemplateVmModelBehavior behavior = new NewTemplateVmModelBehavior(original.getId());
+        behavior.setVm(vm);
+        doReturn(behavior).when(model).getBehavior();
+        when(model.validate(false)).thenReturn(true);
+        when(model.getIsSubTemplate().getEntity()).thenReturn(true);
+        snapshots.setWindow(model);
+        new UICommand("OnNewTemplate", snapshots).execute(); //$NON-NLS-1$
+
+        ActionType action = ActionType.AddVmTemplateFromSnapshot;
+        verify(Frontend.getInstance()).runAction(eq(action), any(), templateCreation.capture());
+        Model replacement = new Model();
+        snapshots.setWindow(replacement);
+        ActionReturnValue result = new ActionReturnValue();
+        result.setSucceeded(true);
+        templateCreation.getValue().executed(new FrontendActionAsyncResult(action, null, result));
+
+        verify(model).stopProgress();
+        assertSame(replacement, snapshots.getWindow());
     }
 
     @Test
