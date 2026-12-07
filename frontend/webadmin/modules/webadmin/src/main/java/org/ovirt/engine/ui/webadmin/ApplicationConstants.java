@@ -2696,6 +2696,10 @@ public interface ApplicationConstants extends CommonApplicationConstants {
 
     String importedVms();
 
+    String externalTemplates();
+
+    String importedTemplates();
+
     String providerNetworks();
 
     String importedNetworks();
