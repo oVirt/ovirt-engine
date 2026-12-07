@@ -141,8 +141,8 @@ public class ImportTemplatesPopupView extends AbstractModelBoundPopupView<Import
         templatesTable =
                 new VerticalSplitTable<>(externalTemplates,
                         importedTemplates,
-                        constants.externalVms(),
-                        constants.importedVms());
+                        constants.externalTemplates(),
+                        constants.importedTemplates());
 
         ovaPathInfoIcon = new InfoIcon(templates.italicText(messages.ovaPathInfo()));
         initWidget(ViewUiBinder.uiBinder.createAndBindUi(this));
