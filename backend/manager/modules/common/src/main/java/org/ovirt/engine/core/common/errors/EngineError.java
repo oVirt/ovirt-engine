@@ -368,6 +368,12 @@ public enum EngineError {
     // Hook Errors
     GeneralHookError(1500),
 
+    // Checkpoint errors, matching vdsm's NoSuchCheckpointError / InconsistentCheckpointError
+    // (lib/vdsm/common/exception.py) - vdsm translates the libvirt error codes of a failed
+    // checkpoint redefine to these, and VmCheckpointIds resolves them through forValue().
+    NoSuchCheckpointError(1611),
+    InconsistentCheckpointError(1612),
+
     NotImplementedException(2000),
     MiscFileReadException(2001),
     MiscFileWriteException(2002),
