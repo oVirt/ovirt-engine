@@ -158,10 +158,8 @@ public class SsoPostLoginServlet extends HttpServlet {
         } catch (Exception ex) {
             log.error(ex.getMessage());
             log.debug("User login failure", ex);
-            String url = String.format("%s://%s:%s%s/", request.getScheme(),
-                    FiltersHelper.getRedirectUriServerName(request.getServerName()),
-                    request.getServerPort(),
-                    EngineLocalConfig.getInstance().getProperty("ENGINE_URI"));
+            String url = FiltersHelper.getSchemeHostPort(request)
+                    + EngineLocalConfig.getInstance().getProperty("ENGINE_URI") + "/";
             response.sendRedirect(new URLBuilder(url)
                     .addParameter("error_description", StringUtils.defaultIfEmpty(ex.getMessage(), "Internal Server error"))
                     .addParameter("error", "server_error").build());

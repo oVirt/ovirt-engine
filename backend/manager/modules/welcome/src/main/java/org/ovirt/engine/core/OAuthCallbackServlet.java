@@ -10,6 +10,7 @@ import javax.servlet.http.HttpServletResponse;
 
 import org.apache.commons.lang.StringUtils;
 import org.ovirt.engine.core.aaa.SsoOAuthServiceUtils;
+import org.ovirt.engine.core.aaa.filters.FiltersHelper;
 import org.ovirt.engine.core.utils.EngineLocalConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,11 +42,18 @@ public class OAuthCallbackServlet extends HttpServlet {
         if (StringUtils.isEmpty((String) request.getSession(true).getAttribute(WelcomeUtils.TOKEN))) {
             request.getSession(true).setAttribute(WelcomeUtils.TOKEN, token);
         }
-        if (StringUtils.isNotEmpty(request.getParameter(WelcomeUtils.ERROR)) &&
-                !WelcomeUtils.ERR_OVIRT_CODE_NOT_AUTHENTICATED.equals(request.getParameter(WelcomeUtils.ERROR))) {
-            request.getSession(true).setAttribute(WelcomeUtils.ERROR_DESCRIPTION,
-                    request.getParameter(WelcomeUtils.ERROR_DESCRIPTION));
-            request.getSession(true).setAttribute(WelcomeUtils.ERROR, request.getParameter(WelcomeUtils.ERROR));
+        String error = request.getParameter(FiltersHelper.Constants.OAUTH_ERROR);
+        if (StringUtils.isEmpty(error)) {
+            error = request.getParameter(WelcomeUtils.ERROR);
+        }
+        if (StringUtils.isNotEmpty(error) &&
+                !WelcomeUtils.ERR_OVIRT_CODE_NOT_AUTHENTICATED.equals(error)) {
+            String errorDescription = request.getParameter(FiltersHelper.Constants.OAUTH_ERROR_DESCRIPTION);
+            if (StringUtils.isEmpty(errorDescription)) {
+                errorDescription = request.getParameter(WelcomeUtils.ERROR_DESCRIPTION);
+            }
+            request.getSession(true).setAttribute(WelcomeUtils.ERROR_DESCRIPTION, errorDescription);
+            request.getSession(true).setAttribute(WelcomeUtils.ERROR, error);
         }
         log.debug("Redirecting to {}", engineUri);
         response.sendRedirect(engineUri);

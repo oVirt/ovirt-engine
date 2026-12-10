@@ -38,16 +38,21 @@ public class LogoutServlet extends HttpServlet {
             log.error("Unable to logout user: {}", ex.getMessage());
         }
 
-        String redirectUri = new URLBuilder(WelcomeUtils.getOauth2CallbackUrl(request))
-                .addParameter(WelcomeUtils.ERROR_DESCRIPTION, StringUtils.defaultIfEmpty(errorDescription, ""))
-                .addParameter(WelcomeUtils.ERROR, StringUtils.defaultIfEmpty(error, "")).build();
+        // Keycloak rejects redirect URIs carrying OIDC response param names -
+        // RedirectUtils.FORBIDDEN_OIDC_PARAMS, incl. error / error_description
+        // (https://github.com/keycloak/keycloak/pull/49959) - so pass revoke
+        // errors under our own names and emit no params on success
+        String redirectUri = WelcomeUtils.getOauth2CallbackUrl(request);
+        if (StringUtils.isNotEmpty(errorDescription)) {
+            redirectUri = new URLBuilder(redirectUri)
+                    .addParameter(FiltersHelper.Constants.OAUTH_ERROR_DESCRIPTION, errorDescription)
+                    .addParameter(FiltersHelper.Constants.OAUTH_ERROR, StringUtils.defaultIfEmpty(error, "")).build();
+        }
 
         if (StringUtils.isEmpty(errorDescription) &&
                 EngineLocalConfig.getInstance().getBoolean("ENGINE_SSO_ENABLE_EXTERNAL_SSO")) {
-            String logoutUrl = String.format("%s://%s:%s%s", request.getScheme(),
-                    FiltersHelper.getRedirectUriServerName(request.getServerName()),
-                    request.getServerPort(),
-                    EngineLocalConfig.getInstance().getProperty("ENGINE_SSO_EXTERNAL_SSO_LOGOUT_URI"));
+            String logoutUrl = FiltersHelper.getSchemeHostPort(request)
+                    + EngineLocalConfig.getInstance().getProperty("ENGINE_SSO_EXTERNAL_SSO_LOGOUT_URI");
             if (StringUtils.isNotEmpty(logoutUrl)) {
                 redirectUri = new URLBuilder(logoutUrl).addParameter("logout", redirectUri).build();
             }
