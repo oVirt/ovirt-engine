@@ -68,6 +68,7 @@ import org.ovirt.engine.core.common.utils.Pair;
 import org.ovirt.engine.core.common.utils.ValidationUtils;
 import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.compat.Version;
+import org.ovirt.engine.core.dao.ClusterDao;
 import org.ovirt.engine.core.utils.MockConfigDescriptor;
 import org.ovirt.engine.core.utils.MockedConfig;
 import org.ovirt.engine.core.utils.RandomUtils;
@@ -85,6 +86,9 @@ public class ImportVmCommandTest extends BaseCommandTest {
 
     @Mock
     private MacPoolPerCluster poolPerCluster;
+
+    @Mock
+    private ClusterDao clusterDao;
 
     @Mock
     private VmNicMacsUtils vmNicMacsUtils;
