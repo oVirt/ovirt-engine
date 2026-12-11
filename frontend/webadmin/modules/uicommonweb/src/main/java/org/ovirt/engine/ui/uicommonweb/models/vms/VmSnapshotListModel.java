@@ -853,15 +853,13 @@ public class VmSnapshotListModel extends SearchableListModel<VM, Snapshot> {
 
         Frontend.getInstance().runAction(ActionType.AddVmFromSnapshot, parameters,
                 result -> {
-
-                    VmSnapshotListModel vmSnapshotListModel = (VmSnapshotListModel) result.getState();
-                    vmSnapshotListModel.getWindow().stopProgress();
+                    model.stopProgress();
                     ActionReturnValue returnValueBase = result.getReturnValue();
                     if (returnValueBase != null && returnValueBase.getSucceeded()) {
-                        vmSnapshotListModel.cancel();
-                        vmSnapshotListModel.updateActionAvailability();
+                        closeCloneDialogIfCurrent(model);
+                        updateActionAvailability();
                     }
-                }, this);
+                });
     }
 
     protected static void buildVmOnClone(UnitVmModel model, VM vm) {

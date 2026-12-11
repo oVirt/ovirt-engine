@@ -2,6 +2,7 @@ package org.ovirt.engine.ui.uicommonweb.models.vms;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -56,7 +57,7 @@ public class VmSnapshotListModelTest extends BaseVmListModelTest {
     ArgumentCaptor<AsyncQuery<VM>> configuration;
 
     @Captor
-    ArgumentCaptor<IFrontendActionAsyncCallback> templateCreation;
+    ArgumentCaptor<IFrontendActionAsyncCallback> cloneCompletion;
 
     @BeforeEach
     public void setUp() {
@@ -182,15 +183,47 @@ public class VmSnapshotListModelTest extends BaseVmListModelTest {
         new UICommand("OnNewTemplate", snapshots).execute(); //$NON-NLS-1$
 
         ActionType action = ActionType.AddVmTemplateFromSnapshot;
-        verify(Frontend.getInstance()).runAction(eq(action), any(), templateCreation.capture());
+        verify(Frontend.getInstance()).runAction(eq(action), any(), cloneCompletion.capture());
         Model replacement = new Model();
         snapshots.setWindow(replacement);
         ActionReturnValue result = new ActionReturnValue();
         result.setSucceeded(true);
-        templateCreation.getValue().executed(new FrontendActionAsyncResult(action, null, result));
+        cloneCompletion.getValue().executed(new FrontendActionAsyncResult(action, null, result));
 
         verify(model).stopProgress();
         assertSame(replacement, snapshots.getWindow());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void completingVmCloneAfterDialogClosed(boolean openReplacement) {
+        VmSnapshotListModel snapshots = new VmSnapshotListModel();
+        VM vm = new VM();
+        snapshots.setEntity(vm);
+        Snapshot snapshot = regularSnapshot(SnapshotStatus.OK);
+        snapshots.setItems(Collections.singletonList(snapshot));
+        CloneVmFromSnapshotModelBehavior behavior = new CloneVmFromSnapshotModelBehavior(snapshot.getId());
+        behavior.setVm(vm);
+        doReturn(behavior).when(model).getBehavior();
+        when(model.validate()).thenReturn(true);
+        snapshots.setWindow(model);
+        new UICommand("OnCloneVM", snapshots).execute(); //$NON-NLS-1$
+        verify(adp).isVmNameUnique(nameCheck.capture(), any(), any());
+        nameCheck.getValue().getAsyncCallback().onSuccess(true);
+
+        ActionType action = ActionType.AddVmFromSnapshot;
+        verify(Frontend.getInstance()).runAction(eq(action), any(), cloneCompletion.capture());
+        Model replacement = new Model();
+        replacement.startProgress();
+        Model expectedWindow = openReplacement ? replacement : null;
+        snapshots.setWindow(expectedWindow);
+        ActionReturnValue result = new ActionReturnValue();
+        result.setSucceeded(true);
+        cloneCompletion.getValue().executed(new FrontendActionAsyncResult(action, null, result));
+
+        assertSame(expectedWindow, snapshots.getWindow());
+        assertNotNull(replacement.getProgress());
+        verify(model).stopProgress();
     }
 
     @Test
