@@ -43,6 +43,7 @@ from ovirt_engine_setup.engine.constants import OvnEnv
 from ovirt_engine_setup.engine.constants import OvnFileLocations
 from ovirt_engine_setup.engine_common import constants as oengcommcons
 from ovirt_engine_setup.engine_common import database
+from ovirt_engine_setup.keycloak import constants as okkcons
 
 from ovirt_setup_lib import dialog
 
@@ -1175,6 +1176,7 @@ class Plugin(plugin.PluginBase):
         stage=plugin.Stages.STAGE_MISC,
         after=(
             oenginecons.Stages.OVN_PROVIDER_OVN_DB,
+            okkcons.Stages.KEYCLOAK_ADMIN_PASSWORD_RESOLVED,
         ),
         condition=lambda self: self._provider_installed,
     )
