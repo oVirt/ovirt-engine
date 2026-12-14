@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 import javax.inject.Inject;
 
@@ -22,7 +21,6 @@ import org.ovirt.engine.core.common.scheduling.PerHostMessages;
 import org.ovirt.engine.core.common.scheduling.PolicyUnit;
 import org.ovirt.engine.core.common.scheduling.PolicyUnitType;
 import org.ovirt.engine.core.common.utils.MDevTypesUtils;
-import org.ovirt.engine.core.common.utils.VmDeviceType;
 import org.ovirt.engine.core.dao.HostDeviceDao;
 import org.ovirt.engine.core.vdsbroker.builder.vminfo.VmInfoBuildUtils;
 import org.slf4j.Logger;
@@ -51,16 +49,17 @@ public class MDevicePolicyUnit extends PolicyUnitImpl {
 
     @Override
     public List<VDS> filter(SchedulingContext context, List<VDS> hosts, VM vm, PerHostMessages messages) {
-        List<String> vmMDevs = MDevTypesUtils.getMdevs(vmInfoBuildUtils.getVmDevices(vm.getId()), VmDeviceType.VGPU)
-                .stream().map(mdev -> (String) mdev.getSpecParams().get(MDevTypesUtils.MDEV_TYPE))
-                .collect(Collectors.toList());
+        List<String> vmMDevs = MDevTypesUtils.getVmMdevTypes(vmInfoBuildUtils.getVmDevices(vm.getId()));
         if (vmMDevs.isEmpty()) {
             return hosts;
         }
+        // A running VM is being migrated: the destination must be able to receive its vGPUs
+        boolean migration = vm.getRunOnVds() != null;
 
         List<VDS> list = new ArrayList<>();
         for (VDS host : hosts) {
-            Map<String, List<MDevType>> hostMDevs = getMDevsForHost(host);
+            List<HostDevice> hostDevices = hostDeviceDao.getHostDevicesByHostId(host.getId());
+            Map<String, List<MDevType>> hostMDevs = getMDevsForHost(hostDevices);
 
             List<String> missingMDevs = getMissingMDevsForHost(hostMDevs, vmMDevs);
             if (!missingMDevs.isEmpty()) {
@@ -81,13 +80,26 @@ public class MDevicePolicyUnit extends PolicyUnitImpl {
                         StringUtils.join(missingMDevs, ", "));
                 continue;
             }
+
+            if (migration) {
+                List<String> nonMigratableMDevs = MDevTypesUtils.getNonMigratableMdevTypes(hostDevices, vmMDevs);
+                if (!nonMigratableMDevs.isEmpty()) {
+                    messages.addMessage(host.getId(),
+                            String.format("$nonMigratableMDevs %1$s", StringUtils.join(nonMigratableMDevs, ",")));
+                    messages.addMessage(host.getId(),
+                            EngineMessage.VAR__DETAIL__HOST_MDEV_DEVICE_NOT_MIGRATABLE.toString());
+                    log.debug("Host '{}' cannot receive migrated VMs with mDev devices ({})",
+                            host.getName(),
+                            StringUtils.join(nonMigratableMDevs, ", "));
+                    continue;
+                }
+            }
             list.add(host);
         }
         return list;
     }
 
-    private Map<String, List<MDevType>> getMDevsForHost(VDS host) {
-        List<HostDevice> devices = hostDeviceDao.getHostDevicesByHostId(host.getId());
+    private Map<String, List<MDevType>> getMDevsForHost(List<HostDevice> devices) {
         Map<String, List<MDevType>> mDevsMap = new HashMap<>();
         for (HostDevice device : devices) {
             if (device.getMdevTypes() == null || device.getMdevTypes().isEmpty()) {

@@ -157,10 +157,68 @@ public class MDevicePolicyUnitTest {
         assertThat(result.contains(vdsWithMixedMdevs));
     }
 
+    @Test
+    public void migrationFiltersNonMigratableHost() throws NoSuchFieldException, IllegalAccessException {
+        setMdevs(List.of(MDEV_NAME_1), false);
+        vm.setRunOnVds(Guid.newGuid());
+        VDS vdsNonMigratable = vdsWithHostDevices(hostDevice(mDevType(MDEV_NAME_1, 1, false)));
+
+        List<VDS> result = filter(List.of(vdsWithMdevs, vdsNonMigratable));
+
+        assertEquals(List.of(vdsWithMdevs), result);
+    }
+
+    @Test
+    public void migrationToMixedHost() throws NoSuchFieldException, IllegalAccessException {
+        setMdevs(List.of(MDEV_NAME_1), false);
+        vm.setRunOnVds(Guid.newGuid());
+        VDS vdsMixed = vdsWithHostDevices(
+                hostDevice(mDevType(MDEV_NAME_1, 1, true)),
+                hostDevice(mDevType(MDEV_NAME_2, 1, false)));
+
+        List<VDS> result = filter(List.of(vdsMixed));
+
+        assertEquals(List.of(vdsMixed), result);
+    }
+
+    @Test
+    public void migrationToMixedHostWithNonMigratableType() throws NoSuchFieldException, IllegalAccessException {
+        setMdevs(List.of(MDEV_NAME_1, MDEV_NAME_2), false);
+        vm.setRunOnVds(Guid.newGuid());
+        VDS vdsMixed = vdsWithHostDevices(
+                hostDevice(mDevType(MDEV_NAME_1, 1, true)),
+                hostDevice(mDevType(MDEV_NAME_2, 1, false)));
+
+        List<VDS> result = filter(List.of(vdsMixed));
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    public void runOnNonMigratableHost() throws NoSuchFieldException, IllegalAccessException {
+        setMdevs(List.of(MDEV_NAME_1), false);
+        VDS vdsNonMigratable = vdsWithHostDevices(hostDevice(mDevType(MDEV_NAME_1, 1, false)));
+
+        List<VDS> result = filter(List.of(vdsNonMigratable));
+
+        assertEquals(List.of(vdsNonMigratable), result);
+    }
+
     private List<VDS> filter() {
+        return filter(vdsList);
+    }
+
+    private List<VDS> filter(List<VDS> hosts) {
         return policyUnit.filter(new SchedulingContext(null, Collections.emptyMap()),
-                vdsList,
+                hosts,
                 vm, mock(PerHostMessages.class));
+    }
+
+    private VDS vdsWithHostDevices(HostDevice... hostDevices) {
+        VDS vds = new VDS();
+        vds.setId(Guid.newGuid());
+        doReturn(Arrays.asList(hostDevices)).when(hostDeviceDao).getHostDevicesByHostId(vds.getId());
+        return vds;
     }
 
     private HostDevice hostDevice(MDevType... mdevTypes) {
@@ -191,6 +249,12 @@ public class MDevicePolicyUnitTest {
 
     private MDevType mDevType(String name, Integer availableInstances) {
         return new MDevType(name, null, availableInstances, null);
+    }
+
+    private MDevType mDevType(String name, Integer availableInstances, Boolean migratable) {
+        MDevType mdevType = mDevType(name, availableInstances);
+        mdevType.setMigratable(migratable);
+        return mdevType;
     }
 
     private void setMdevs(List<String> mdevTypes, boolean nodisplay)

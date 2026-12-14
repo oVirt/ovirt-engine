@@ -48,6 +48,19 @@ public class MigrateVmCommandTest {
     }
 
     @Test
+    public void testValidationFailsWhenVmHasMdevDevices() {
+        doNothing().when(command).logValidationFailed();
+        doReturn(false).when(command).isVmDuringBackup();
+        doReturn(vmValidator).when(command).getVmValidator();
+        when(vmValidator.isVmPluggedDiskNotUsingScsiReservation()).thenReturn(ValidationResult.VALID);
+        when(vmValidator.vmMdevDevicesMigratable()).
+                thenReturn(new ValidationResult(EngineMessage.ACTION_TYPE_FAILED_VM_HAS_NON_MIGRATABLE_MDEV_DEVICES));
+
+        ValidateTestUtils.runAndAssertValidateFailure(command,
+                EngineMessage.ACTION_TYPE_FAILED_VM_HAS_NON_MIGRATABLE_MDEV_DEVICES);
+    }
+
+    @Test
     public void testValidationFailsWhenVmIsDuringBackup() {
         doNothing().when(command).logValidationFailed();
         doReturn(true).when(command).isVmDuringBackup();

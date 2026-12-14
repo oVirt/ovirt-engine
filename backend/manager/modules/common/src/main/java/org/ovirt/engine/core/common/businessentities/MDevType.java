@@ -14,6 +14,9 @@ public class MDevType implements Serializable {
 
     private String description;
 
+    // false if the host can't migrate or save a VM with this type, null if the host doesn't say
+    private Boolean migratable;
+
     public MDevType() {
     }
 
@@ -57,6 +60,14 @@ public class MDevType implements Serializable {
         this.description = description;
     }
 
+    public Boolean getMigratable() {
+        return migratable;
+    }
+
+    public void setMigratable(Boolean migratable) {
+        this.migratable = migratable;
+    }
+
     @Override
     public int hashCode() {
         final int prime = 31;
@@ -65,6 +76,7 @@ public class MDevType implements Serializable {
         result = prime * result + ((description == null) ? 0 : description.hashCode());
         result = prime * result + ((name == null) ? 0 : name.hashCode());
         result = prime * result + ((humanReadableName == null) ? 0 : humanReadableName.hashCode());
+        result = prime * result + ((migratable == null) ? 0 : migratable.hashCode());
         return result;
     }
 
@@ -109,6 +121,13 @@ public class MDevType implements Serializable {
                 return false;
             }
         } else if (!humanReadableName.equals(other.humanReadableName)) {
+            return false;
+        }
+        if (migratable == null) {
+            if (other.migratable != null) {
+                return false;
+            }
+        } else if (!migratable.equals(other.migratable)) {
             return false;
         }
         return true;

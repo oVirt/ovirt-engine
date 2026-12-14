@@ -2779,6 +2779,8 @@ public interface AppErrors extends ConstantsWithLookup {
 
     String VAR__DETAIL__HOST_MDEV_DEVICE_UNAVAILABLE();
 
+    String VAR__DETAIL__HOST_MDEV_DEVICE_NOT_MIGRATABLE();
+
     String VAR__DETAIL__WRONG_HOST_FOR_REQUESTED_HOST_DEVICES();
 
     String SCHEDULING_NO_HOSTS();
@@ -3026,6 +3028,8 @@ public interface AppErrors extends ConstantsWithLookup {
     String ACTION_TYPE_FAILED_VM_HAS_TPM();
 
     String ACTION_TYPE_FAILED_VM_USES_MDEV_TYPE_HOOK();
+
+    String ACTION_TYPE_FAILED_VM_HAS_NON_MIGRATABLE_MDEV_DEVICES();
 
     String ACTION_TYPE_FAILED_MISSING_HOST_BLOCK_DEVICE_PATH();
 
