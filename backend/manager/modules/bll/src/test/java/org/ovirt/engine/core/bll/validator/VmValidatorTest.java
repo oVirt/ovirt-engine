@@ -34,6 +34,9 @@ import org.ovirt.engine.core.common.businessentities.ArchitectureType;
 import org.ovirt.engine.core.common.businessentities.HostDevice;
 import org.ovirt.engine.core.common.businessentities.MDevType;
 import org.ovirt.engine.core.common.businessentities.VM;
+import org.ovirt.engine.core.common.businessentities.VmDevice;
+import org.ovirt.engine.core.common.businessentities.VmDeviceGeneralType;
+import org.ovirt.engine.core.common.businessentities.VmDeviceId;
 import org.ovirt.engine.core.common.businessentities.network.VmNetworkInterface;
 import org.ovirt.engine.core.common.businessentities.network.VnicProfile;
 import org.ovirt.engine.core.common.businessentities.storage.Disk;
@@ -43,12 +46,15 @@ import org.ovirt.engine.core.common.businessentities.storage.DiskVmElement;
 import org.ovirt.engine.core.common.config.ConfigValues;
 import org.ovirt.engine.core.common.errors.EngineMessage;
 import org.ovirt.engine.core.common.osinfo.OsRepository;
+import org.ovirt.engine.core.common.utils.MDevTypesUtils;
+import org.ovirt.engine.core.common.utils.VmDeviceType;
 import org.ovirt.engine.core.common.utils.customprop.VmPropertiesUtils;
 import org.ovirt.engine.core.common.utils.exceptions.InitializationException;
 import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.compat.Version;
 import org.ovirt.engine.core.dao.DiskVmElementDao;
 import org.ovirt.engine.core.dao.HostDeviceDao;
+import org.ovirt.engine.core.dao.VmDeviceDao;
 import org.ovirt.engine.core.dao.network.VmNetworkInterfaceDao;
 import org.ovirt.engine.core.dao.network.VnicProfileDao;
 import org.ovirt.engine.core.utils.InjectedMock;
@@ -69,6 +75,8 @@ public class VmValidatorTest extends BaseCommandTest {
     private static final int MAX_NUM_SOCKETS = 4;
     private static final int MAX_NUM_CPUS_PER_SOCKET = 3;
     private static final int MAX_NUM_THREADS_PER_CPU = 2;
+    private static final String VGPU_TYPE = "nvidia-593";
+    private static final String OTHER_VGPU_TYPE = "nvidia-22";
 
     private static Map<String, Integer> createMaxNumberOfVmCpusMap() {
         Map<String, Integer> maxVmCpusMap = new HashMap<>();
@@ -118,6 +126,9 @@ public class VmValidatorTest extends BaseCommandTest {
 
     @Mock
     private HostDeviceDao hostDeviceDao;
+
+    @Mock
+    private VmDeviceDao vmDeviceDao;
 
     @BeforeEach
     public void setUp() throws InitializationException {
@@ -290,45 +301,79 @@ public class VmValidatorTest extends BaseCommandTest {
                 failsWith(EngineMessage.ACTION_TYPE_FAILED_VM_USES_MDEV_TYPE_HOOK));
     }
 
-    private void mockMdevHost(boolean vmHasMdev, Boolean... migratable) {
+    private void mockVmMdevTypes(String... mdevTypes) {
         vm.setRunOnVds(Guid.newGuid());
-        doReturn(vmHasMdev).when(vmDeviceUtils).hasMdevDevice(any());
-        doReturn(vmDeviceUtils).when(validator).getVmDeviceUtils();
-        HostDevice gpu = new HostDevice();
-        List<MDevType> mdevTypes = new ArrayList<>();
-        for (Boolean m : migratable) {
-            MDevType mdevType = new MDevType("nvidia-593", "NVIDIA A10-4Q", 1, null);
-            mdevType.setMigratable(m);
-            mdevTypes.add(mdevType);
+        List<VmDevice> devices = new ArrayList<>();
+        for (String mdevType : mdevTypes) {
+            Map<String, Object> specParams = new HashMap<>();
+            specParams.put(MDevTypesUtils.MDEV_TYPE, mdevType);
+            devices.add(new VmDevice(new VmDeviceId(Guid.newGuid(), vm.getId()), VmDeviceGeneralType.MDEV,
+                    VmDeviceType.VGPU.getName(), "", specParams, true, true, false, "", null, null, null));
         }
-        gpu.setMdevTypes(mdevTypes);
+        doReturn(devices).when(vmDeviceDao).getVmDeviceByVmIdAndType(vm.getId(), VmDeviceGeneralType.MDEV);
+        doReturn(vmDeviceDao).when(validator).getVmDeviceDao();
+    }
+
+    private void mockHostMdevTypes(MDevType... mdevTypes) {
+        HostDevice gpu = new HostDevice();
+        gpu.setMdevTypes(Arrays.asList(mdevTypes));
         doReturn(Arrays.asList(gpu, new HostDevice())).when(hostDeviceDao).getHostDevicesByHostId(vm.getRunOnVds());
         doReturn(hostDeviceDao).when(validator).getHostDeviceDao();
     }
 
+    private static MDevType mdevType(String name, Boolean migratable) {
+        MDevType mdevType = new MDevType(name, null, 1, null);
+        mdevType.setMigratable(migratable);
+        return mdevType;
+    }
+
     @Test
     public void testVmMdevDevicesMigratableWithoutMdev() {
-        mockMdevHost(false, false);
+        mockVmMdevTypes();
+        mockHostMdevTypes(mdevType(VGPU_TYPE, false));
         assertThat(validator.vmMdevDevicesMigratable(), isValid());
     }
 
     @Test
     public void testVmMdevDevicesMigratableUnreported() {
-        mockMdevHost(true, (Boolean) null);
+        mockVmMdevTypes(VGPU_TYPE);
+        mockHostMdevTypes(mdevType(VGPU_TYPE, null));
         assertThat(validator.vmMdevDevicesMigratable(), isValid());
     }
 
     @Test
     public void testVmMdevDevicesMigratable() {
-        mockMdevHost(true, true);
+        mockVmMdevTypes(VGPU_TYPE);
+        mockHostMdevTypes(mdevType(VGPU_TYPE, true));
         assertThat(validator.vmMdevDevicesMigratable(), isValid());
     }
 
     @Test
     public void testVmMdevDevicesNotMigratable() {
-        mockMdevHost(true, null, false);
+        mockVmMdevTypes(VGPU_TYPE);
+        mockHostMdevTypes(mdevType(OTHER_VGPU_TYPE, null), mdevType(VGPU_TYPE, false));
         assertThat(validator.vmMdevDevicesMigratable(),
                 failsWith(EngineMessage.ACTION_TYPE_FAILED_VM_HAS_NON_MIGRATABLE_MDEV_DEVICES));
+    }
+
+    @Test
+    public void testVmMdevDevicesMigratableOnMixedHost() {
+        mockVmMdevTypes(OTHER_VGPU_TYPE);
+        mockHostMdevTypes(mdevType(OTHER_VGPU_TYPE, true), mdevType(VGPU_TYPE, false));
+        assertThat(validator.vmMdevDevicesMigratable(), isValid());
+    }
+
+    @Test
+    public void testVmMdevDevicesNotMigratableOnMixedHost() {
+        mockVmMdevTypes(OTHER_VGPU_TYPE, VGPU_TYPE);
+        mockHostMdevTypes(mdevType(OTHER_VGPU_TYPE, true), mdevType(VGPU_TYPE, false));
+        assertThat(validator.vmMdevDevicesMigratable(),
+                failsWith(EngineMessage.ACTION_TYPE_FAILED_VM_HAS_NON_MIGRATABLE_MDEV_DEVICES));
+    }
+
+    @Test
+    public void testVmMdevDevicesMigratableNotRunning() {
+        assertThat(validator.vmMdevDevicesMigratable(), isValid());
     }
 
     private void validateVMPluggedDisksWithReservationStatus(boolean vmHasDisksPluggedWithReservation) {
