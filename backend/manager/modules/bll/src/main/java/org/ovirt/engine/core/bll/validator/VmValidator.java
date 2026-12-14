@@ -9,7 +9,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -26,12 +25,12 @@ import org.ovirt.engine.core.common.businessentities.ArchitectureType;
 import org.ovirt.engine.core.common.businessentities.BiosType;
 import org.ovirt.engine.core.common.businessentities.ChipsetType;
 import org.ovirt.engine.core.common.businessentities.Cluster;
-import org.ovirt.engine.core.common.businessentities.HostDevice;
 import org.ovirt.engine.core.common.businessentities.MigrationSupport;
 import org.ovirt.engine.core.common.businessentities.Snapshot.SnapshotType;
 import org.ovirt.engine.core.common.businessentities.VM;
 import org.ovirt.engine.core.common.businessentities.VMStatus;
 import org.ovirt.engine.core.common.businessentities.VmBase;
+import org.ovirt.engine.core.common.businessentities.VmDeviceGeneralType;
 import org.ovirt.engine.core.common.businessentities.VmDeviceId;
 import org.ovirt.engine.core.common.businessentities.VmPauseStatus;
 import org.ovirt.engine.core.common.businessentities.VmStatic;
@@ -47,6 +46,7 @@ import org.ovirt.engine.core.common.config.ConfigValues;
 import org.ovirt.engine.core.common.errors.EngineMessage;
 import org.ovirt.engine.core.common.migration.ParallelMigrationsType;
 import org.ovirt.engine.core.common.osinfo.OsRepository;
+import org.ovirt.engine.core.common.utils.MDevTypesUtils;
 import org.ovirt.engine.core.common.utils.customprop.VmPropertiesUtils;
 import org.ovirt.engine.core.compat.Guid;
 import org.ovirt.engine.core.compat.Version;
@@ -54,6 +54,7 @@ import org.ovirt.engine.core.dao.DiskDao;
 import org.ovirt.engine.core.dao.DiskVmElementDao;
 import org.ovirt.engine.core.dao.HostDeviceDao;
 import org.ovirt.engine.core.dao.SnapshotDao;
+import org.ovirt.engine.core.dao.VmDeviceDao;
 import org.ovirt.engine.core.dao.network.VmNetworkInterfaceDao;
 import org.ovirt.engine.core.dao.network.VnicProfileDao;
 import org.ovirt.engine.core.di.Injector;
@@ -281,21 +282,23 @@ public class VmValidator {
     }
 
     /**
-     * Fails if the VM has a vGPU and its host reports vGPU types that can't be migrated or saved,
-     * such as NVIDIA vGPUs on SR-IOV VFs with the vendor-specific VFIO framework (EL10). Hosts that
-     * don't report migratability keep the previous behavior.
+     * Fails if the VM has a vGPU whose type its host reports as not migratable, such as NVIDIA vGPUs
+     * on SR-IOV VFs with the vendor-specific VFIO framework (EL10): such a VM can be neither migrated
+     * nor saved. Hosts that don't report migratability keep the previous behavior.
      */
     public ValidationResult vmMdevDevicesMigratable() {
         Guid hostId = vm.getRunOnVds();
-        if (hostId == null || !getVmDeviceUtils().hasMdevDevice(vm.getId())) {
+        if (hostId == null) {
             return ValidationResult.VALID;
         }
-        boolean nonMigratable = getHostDeviceDao().getHostDevicesByHostId(hostId).stream()
-                .map(HostDevice::getMdevTypes)
-                .filter(Objects::nonNull)
-                .flatMap(List::stream)
-                .anyMatch(mdevType -> Boolean.FALSE.equals(mdevType.getMigratable()));
-        if (nonMigratable) {
+        List<String> vmMdevTypes = MDevTypesUtils.getVmMdevTypes(
+                getVmDeviceDao().getVmDeviceByVmIdAndType(vm.getId(), VmDeviceGeneralType.MDEV));
+        if (vmMdevTypes.isEmpty()) {
+            return ValidationResult.VALID;
+        }
+        List<String> nonMigratable = MDevTypesUtils.getNonMigratableMdevTypes(
+                getHostDeviceDao().getHostDevicesByHostId(hostId), vmMdevTypes);
+        if (!nonMigratable.isEmpty()) {
             return new ValidationResult(EngineMessage.ACTION_TYPE_FAILED_VM_HAS_NON_MIGRATABLE_MDEV_DEVICES);
         }
         return ValidationResult.VALID;
@@ -303,6 +306,10 @@ public class VmValidator {
 
     HostDeviceDao getHostDeviceDao() {
         return Injector.get(HostDeviceDao.class);
+    }
+
+    VmDeviceDao getVmDeviceDao() {
+        return Injector.get(VmDeviceDao.class);
     }
 
     private HostDeviceManager getHostDeviceManager() {
