@@ -1,5 +1,7 @@
 package org.ovirt.engine.core.common.businessentities.storage;
 
+import java.util.List;
+
 import org.ovirt.engine.core.compat.Guid;
 
 public class QemuImageInfo {
@@ -13,6 +15,11 @@ public class QemuImageInfo {
     private long clusterSize;
     private String backingFile;
     private QcowCompat qcowCompat;
+    // Null means the bitmaps could not be determined (the host cannot report them, or the answer
+    // could not be parsed - e.g. the legacy vdsm array format). An empty list means the volume was
+    // queried and has no bitmaps. Consumers that act on the bitmaps (checkpoint reconciliation)
+    // must treat null as unknown and not touch anything.
+    private List<Qcow2BitmapInfo> bitmaps;
 
     public Guid getImageId() {
         return imageId;
@@ -84,5 +91,17 @@ public class QemuImageInfo {
 
     public void setQcowCompat(QcowCompat qcowCompat) {
         this.qcowCompat = qcowCompat;
+    }
+
+    /**
+     * @return the bitmaps of the volume, an empty list when the volume has no bitmaps, or
+     *         {@code null} when the bitmaps could not be determined - see the field comment.
+     */
+    public List<Qcow2BitmapInfo> getBitmaps() {
+        return bitmaps;
+    }
+
+    public void setBitmaps(List<Qcow2BitmapInfo> bitmaps) {
+        this.bitmaps = bitmaps;
     }
 }

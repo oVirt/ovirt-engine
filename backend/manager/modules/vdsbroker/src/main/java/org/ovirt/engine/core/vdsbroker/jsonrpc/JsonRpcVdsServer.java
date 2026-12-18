@@ -2294,11 +2294,14 @@ public class JsonRpcVdsServer implements IVdsServer {
     }
 
     @Override
-    public VmCheckpointIds redefineVmCheckpoints(String vmId, Collection<Map<String, Object>> checkpoints) {
+    public VmCheckpointIds redefineVmCheckpoints(String vmId, Collection<Map<String, Object>> checkpoints, Boolean validate) {
         JsonRpcRequest request =
                 new RequestBuilder("VM.redefine_checkpoints")
                         .withParameter("vmID", vmId)
                         .withParameter("checkpoints", checkpoints)
+                        // Null means the host does not support the validate flag - an old vdsm
+                        // rejects the unknown argument, and it always validates anyway.
+                        .withOptionalParameter("validate", validate)
                         .build();
         Map<String, Object> response = new FutureMap(this.client, request).withIgnoreResponseKey();
         return new VmCheckpointIds(response);
