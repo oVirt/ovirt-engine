@@ -1584,6 +1584,9 @@ public enum ConfigValues {
     LiveSnapshotFreezeTimeout,
 
     @TypeConverterAttribute(Integer.class)
+    LiveMergeMaxRatePerDiskInMiB,
+
+    @TypeConverterAttribute(Integer.class)
     VolumeUtilizationChunkInMB,
 
     @TypeConverterAttribute(Boolean.class)

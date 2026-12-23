@@ -27,6 +27,8 @@ import org.ovirt.engine.core.common.action.RemoveSnapshotSingleDiskStep;
 import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
 import org.ovirt.engine.core.common.businessentities.storage.Image;
 import org.ovirt.engine.core.common.businessentities.storage.ImageStatus;
+import org.ovirt.engine.core.common.config.Config;
+import org.ovirt.engine.core.common.config.ConfigValues;
 import org.ovirt.engine.core.common.utils.Pair;
 import org.ovirt.engine.core.compat.CommandStatus;
 import org.ovirt.engine.core.compat.Guid;
@@ -207,7 +209,7 @@ public class RemoveSnapshotSingleDiskLiveCommand<T extends RemoveSnapshotSingleD
                 getActiveDiskImage(),
                 getDiskImage(),
                 getDestinationDiskImage(),
-                0);
+                Config.<Integer> getValue(ConfigValues.LiveMergeMaxRatePerDiskInMiB));
         parameters.setParentCommand(ActionType.RemoveSnapshotSingleDiskLive);
         parameters.setParentParameters(getParameters());
         return parameters;
