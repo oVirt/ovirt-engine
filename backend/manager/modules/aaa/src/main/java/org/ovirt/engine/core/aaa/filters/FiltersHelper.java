@@ -39,6 +39,9 @@ public class FiltersHelper {
         public static final String HEADER_WWW_AUTHENTICATE = "WWW-Authenticate";
         public static final String HEADER_PREFER = "Prefer";
         public static final String LOGOUT_INPROGRESS = "LOGOUT_INPROGRESS";
+        // non-OIDC-reserved names for oauth errors in redirect URIs
+        public static final String OAUTH_ERROR = "ovirt_error";
+        public static final String OAUTH_ERROR_DESCRIPTION = "ovirt_error_description";
     }
 
     public static final int PREFER_NEW_AUTH = 1 << 0;
@@ -110,10 +113,12 @@ public class FiltersHelper {
 
     public static String getEngineSsoUrl(HttpServletRequest request) {
         if (EngineLocalConfig.getInstance().getBoolean("ENGINE_SSO_INSTALLED_ON_ENGINE_HOST")) {
-            return String.format("%s://%s:%s%s",
-                    request.getScheme(),
-                    FiltersHelper.getRedirectUriServerName(request.getServerName()),
-                    request.getServerPort(),
+            String scheme = request.getScheme();
+            return String.format(
+                    "%s://%s%s%s",
+                    scheme,
+                    getRedirectUriServerName(request.getServerName()),
+                    portSuffix(scheme, request.getServerPort()),
                     EngineLocalConfig.getInstance().getProperty("ENGINE_SSO_SERVICE_URI"));
         }
         return EngineLocalConfig.getInstance().getProperty("ENGINE_SSO_AUTH_URL");
@@ -121,6 +126,35 @@ public class FiltersHelper {
 
     public static String getRedirectUriServerName(String name) {
         return InetAddressUtils.isIPv6Address(name) ? String.format("[%s]", name) : name;
+    }
+
+    /**
+     * Builds scheme://host[:port], omitting the scheme-default port -
+     * see portSuffix.
+     */
+    public static String getSchemeHostPort(HttpServletRequest request) {
+        String scheme = request.getScheme();
+        return String.format(
+                "%s://%s%s",
+                scheme,
+                getRedirectUriServerName(request.getServerName()),
+                portSuffix(scheme, request.getServerPort()));
+    }
+
+    /**
+     * ":port" for non-default ports, "" for the scheme default (https 443,
+     * http 80): redirect URIs are matched by string prefix with no port
+     * normalization - a registered "https://host*" matches
+     * "https://host/..." but not "https://host:443/...", enforced for
+     * post-logout redirects since the Keycloak 18 logout rework
+     * (https://github.com/keycloak/keycloak/blob/main/docs/documentation/upgrading/topics/changes/changes-18_0_0.adoc) -
+     * and the engine's own SsoService.validateRedirectUri compares the
+     * same way against the portless callback prefixes registered by setup.
+     */
+    private static String portSuffix(String scheme, int port) {
+        boolean defaultPort = "https".equals(scheme) && port == 443
+                || "http".equals(scheme) && port == 80;
+        return defaultPort ? "" : ":" + port;
     }
 
     public static Map<String, Object> getPayloadForAuthCode(String authCode, String scope, String redirectUri) {

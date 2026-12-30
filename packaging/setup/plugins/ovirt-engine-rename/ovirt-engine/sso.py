@@ -42,6 +42,9 @@ class Plugin(plugin.PluginBase):
         ] else self.environment[
             oengcommcons.ConfigEnv.JBOSS_DIRECT_HTTPS_PORT
         ]
+        # omit the port when it is the https default (443), like
+        # FiltersHelper.getSchemeHostPort on the java side
+        port_suffix = '' if engine_port == 443 else ':%d' % engine_port
 
         self.environment[oenginecons.EngineDBEnv.STATEMENT].execute(
             statement="""
@@ -52,9 +55,9 @@ class Plugin(plugin.PluginBase):
             """,
             args=dict(
                 client_id='ovirt-engine-core',
-                callback_prefix='https://%s:%s/ovirt-engine/' % (
+                callback_prefix='https://%s%s/ovirt-engine/' % (
                     self.environment[osetupcons.RenameEnv.FQDN],
-                    engine_port,
+                    port_suffix,
                 ),
             ),
         )
@@ -66,9 +69,9 @@ class Plugin(plugin.PluginBase):
                  where client_id = %(client_id)s
             """,
             args=dict(
-                notification_callback='https://%s:%s/%s' % (
+                notification_callback='https://%s%s/%s' % (
                     self.environment[osetupcons.RenameEnv.FQDN],
-                    engine_port,
+                    port_suffix,
                     'ovirt-engine/services/sso-callback',
                 ),
                 client_id='ovirt-engine-core',

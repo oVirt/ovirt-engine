@@ -89,13 +89,6 @@ class Plugin(plugin.PluginBase):
             client_secret = config.get('ENGINE_SSO_CLIENT_SECRET')
         else:
             client_secret = generatePassword()
-        engine_port = self.environment[
-            oengcommcons.ConfigEnv.HTTPS_PORT
-        ] if self.environment[
-            oengcommcons.ConfigEnv.JBOSS_AJP_PORT
-        ] else self.environment[
-            oengcommcons.ConfigEnv.JBOSS_DIRECT_HTTPS_PORT
-        ]
         engine_http_port = self.environment[
             oengcommcons.ConfigEnv.HTTP_PORT
         ] if self.environment[
@@ -103,6 +96,20 @@ class Plugin(plugin.PluginBase):
         ] else self.environment[
             oengcommcons.ConfigEnv.JBOSS_DIRECT_HTTP_PORT
         ]
+        engine_https_port = self.environment[
+            oengcommcons.ConfigEnv.HTTPS_PORT
+        ] if self.environment[
+            oengcommcons.ConfigEnv.JBOSS_AJP_PORT
+        ] else self.environment[
+            oengcommcons.ConfigEnv.JBOSS_DIRECT_HTTPS_PORT
+        ]
+        # omit the https default port, like FiltersHelper.getSchemeHostPort
+        # on the java side: redirect URIs are matched by string prefix with
+        # no port normalization
+        https_port_suffix = (
+            '' if engine_https_port == 443
+            else ':%d' % engine_https_port
+        )
         self.environment[
             otopicons.CoreEnv.LOG_FILTER
         ].append(client_secret)
@@ -165,20 +172,20 @@ class Plugin(plugin.PluginBase):
                     oenginecons.FileLocations.
                     OVIRT_ENGINE_PKI_ENGINE_CERT
                 ),
-                callback_prefix='https://%s:%s/ovirt-engine/' % (
+                callback_prefix='https://%s%s/ovirt-engine/' % (
                     self.environment[osetupcons.ConfigEnv.FQDN],
-                    engine_port,
+                    https_port_suffix,
                 ),
                 description='oVirt Engine',
                 email='',
                 encrypted_userinfo=True,
                 trusted=True,
                 notification_callback=(
-                    'https://%s:%s/ovirt-engine/'
+                    'https://%s%s/ovirt-engine/'
                     'services/sso-callback'
                 ) % (
                     self.environment[osetupcons.ConfigEnv.FQDN],
-                    engine_port,
+                    https_port_suffix,
                 ),
                 notification_callback_host_protocol='TLS',
                 notification_callback_host_verification=False,
@@ -200,14 +207,14 @@ class Plugin(plugin.PluginBase):
                     'ENGINE_SSO_CLIENT_ID="{client_id}"\n'
                     'ENGINE_SSO_CLIENT_SECRET="{client_secret}"\n'
                     'ENGINE_SSO_AUTH_URL='
-                    '"https://{fqdn}:{port}/ovirt-engine/sso"\n'
+                    '"https://{fqdn}{https_port_suffix}/ovirt-engine/sso"\n'
                     'ENGINE_SSO_SERVICE_URL='
-                    '"https://{fqdn}:{port}/ovirt-engine/sso"\n'
+                    '"https://{fqdn}{https_port_suffix}/ovirt-engine/sso"\n'
                     'ENGINE_SSO_SERVICE_SSL_VERIFY_HOST=false\n'
                     'ENGINE_SSO_SERVICE_SSL_VERIFY_CHAIN=true\n'
                     'SSO_ALTERNATE_ENGINE_FQDNS=""\n'
                     'SSO_ENGINE_URL='
-                    '"{engine_url_scheme}://{fqdn}:'
+                    '"{engine_url_scheme}://{fqdn}'
                     '{engine_url_port}/ovirt-engine/"\n'
                     '{devenv}'
                 ).format(
@@ -216,7 +223,6 @@ class Plugin(plugin.PluginBase):
                     fqdn=(
                         "${ENGINE_FQDN}"
                     ),
-                    port=engine_port,
                     devenv=(
                         (
                             'SSO_CALLBACK_PREFIX_CHECK=false\n'
@@ -235,12 +241,13 @@ class Plugin(plugin.PluginBase):
                     ),
                     engine_url_port=(
                         (
-                            engine_http_port
+                            f':{engine_http_port}'
                             if self.environment[
                                 osetupcons.CoreEnv.DEVELOPER_MODE
-                            ] else engine_port
+                            ] else https_port_suffix
                         )
-                    )
+                    ),
+                    https_port_suffix=https_port_suffix,
                 ),
                 modifiedList=self.environment[
                     otopicons.CoreEnv.MODIFIED_FILES

@@ -26,7 +26,6 @@ public class WelcomeUtils {
     public static final String CREDENTIALS_CHANGE_FORM_URI = "/credentials-change.html";
     public static final String LOGIN_URI = "/login";
     public static final String LOGOUT_URI = "/logout";
-    public static final String OAUTH_CALLBACK_URL_FORMAT = "%s://%s:%s%s/oauth2-callback";
     public static final String OAUTH_AUTHORIZE_URI = "/oauth/authorize";
     public static final String SWITCH_USER_URI = "/switch-user";
     public static final String WELCOME_PAGE_JSP_URI = "/WEB-INF/ovirt-engine.jsp";
@@ -48,10 +47,9 @@ public class WelcomeUtils {
     public static final String ERR_OVIRT_CODE_NOT_AUTHENTICATED = "not_authenticated";
 
     public static String getOauth2CallbackUrl(HttpServletRequest request) {
-        return String.format(OAUTH_CALLBACK_URL_FORMAT, request.getScheme(),
-                FiltersHelper.getRedirectUriServerName(request.getServerName()),
-                request.getServerPort(),
-                EngineLocalConfig.getInstance().getProperty(WelcomeUtils.ENGINE_URI));
+        return FiltersHelper.getSchemeHostPort(request)
+                + EngineLocalConfig.getInstance().getProperty(WelcomeUtils.ENGINE_URI)
+                + "/oauth2-callback";
     }
 
     public static String getLoginUrl(String engineUri, String scope) {
