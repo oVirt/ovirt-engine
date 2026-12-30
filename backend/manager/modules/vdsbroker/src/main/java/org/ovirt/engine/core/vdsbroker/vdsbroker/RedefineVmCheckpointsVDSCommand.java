@@ -18,8 +18,20 @@ public class RedefineVmCheckpointsVDSCommand<P extends VmBackupVDSParameters> ex
 
     @Override
     protected void executeVdsBrokerCommand() {
+        Boolean validate = getParameters().isValidateCheckpoints();
+        if (!validate && !getVds().isRedefineCheckpointValidate()) {
+            log.warn("Host '{}' does not support redefining VM checkpoints without validation, "
+                            + "redefining with validation instead",
+                    getParameters().getVdsId());
+            // The host does not advertise the redefine_checkpoint_validate capability: it would
+            // reject the validate argument outright, and it always validates - send the
+            // redefine without the parameter at all.
+            validate = null;
+        }
         vmCheckpointIds = getBroker().redefineVmCheckpoints(
-                getParameters().getVmBackup().getVmId().toString(), createCheckpointsMap());
+                getParameters().getVmBackup().getVmId().toString(),
+                createCheckpointsMap(),
+                validate);
         proceedProxyReturnValue();
 
         setReturnValue(vmCheckpointIds);

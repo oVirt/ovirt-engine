@@ -1,7 +1,9 @@
 package org.ovirt.engine.core.vdsbroker.vdsbroker;
 
+import java.util.List;
 import java.util.Map;
 
+import org.ovirt.engine.core.common.businessentities.storage.Qcow2BitmapInfo;
 import org.ovirt.engine.core.common.businessentities.storage.QcowCompat;
 import org.ovirt.engine.core.common.businessentities.storage.QemuImageInfo;
 import org.ovirt.engine.core.common.businessentities.storage.QemuVolumeFormat;
@@ -60,6 +62,23 @@ public class GetQemuImageInfoVDSCommand<P extends GetVolumeInfoVDSCommandParamet
             }
             if (struct.containsKey("clustersize")) {
                 qemuImageInfo.setClusterSize(Long.parseLong(struct.get("clustersize").toString()));
+            }
+            if (struct.containsKey("bitmaps") && struct.get("bitmaps") != null) {
+                Object[] bitmaps = (Object[]) struct.get("bitmaps");
+                List<Qcow2BitmapInfo> parsedBitmaps = VdsBrokerObjectsBuilder.buildQcow2Bitmaps(bitmaps);
+                if (parsedBitmaps != null) {
+                    qemuImageInfo.setBitmaps(parsedBitmaps);
+                }
+                // Parsing failed - leave the bitmaps null (unknown), the consumers that act on
+                // them (checkpoint reconciliation) must not mistake that for "no bitmaps".
+                // The rest of the image info stays valid.
+            }
+            if (!struct.containsKey("bitmaps") && getVds().isQemuImageInfoBitmaps()) {
+                // A capable host always reports the bitmaps of a qcow2 volume - also when there
+                // are none. A missing key on such a host therefore means "no bitmaps", not
+                // "unknown" - otherwise a checkpoint whose bitmap was never created could not
+                // be detected when no other bitmap is on the volume.
+                qemuImageInfo.setBitmaps(List.of());
             }
         } catch (RuntimeException ex) {
             log.error("Failed building Qemu image: {}", ex.getMessage());

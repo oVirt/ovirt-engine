@@ -15,11 +15,13 @@ import org.ovirt.engine.core.bll.utils.PermissionSubject;
 import org.ovirt.engine.core.common.action.ActionType;
 import org.ovirt.engine.core.common.action.DetachUserFromVmFromPoolParameters;
 import org.ovirt.engine.core.common.action.ProcessDownVmParameters;
+import org.ovirt.engine.core.common.action.ReconcileVmCheckpointsParameters;
 import org.ovirt.engine.core.common.action.VdsActionParameters;
 import org.ovirt.engine.core.common.action.VmOperationParameterBase;
 import org.ovirt.engine.core.common.businessentities.Snapshot.SnapshotType;
 import org.ovirt.engine.core.common.businessentities.VMStatus;
 import org.ovirt.engine.core.common.businessentities.VmDevice;
+import org.ovirt.engine.core.common.businessentities.VmExitStatus;
 import org.ovirt.engine.core.common.businessentities.VmPool;
 import org.ovirt.engine.core.common.businessentities.VmPoolType;
 import org.ovirt.engine.core.common.businessentities.aaa.DbUser;
@@ -31,6 +33,7 @@ import org.ovirt.engine.core.dao.SnapshotDao;
 import org.ovirt.engine.core.dao.VmDeviceDao;
 import org.ovirt.engine.core.dao.VmPoolDao;
 import org.ovirt.engine.core.dao.network.VmNicDao;
+import org.ovirt.engine.core.utils.lock.EngineLock;
 import org.ovirt.engine.core.vdsbroker.ResourceManager;
 import org.ovirt.engine.core.vdsbroker.VdsManager;
 import org.ovirt.engine.core.vdsbroker.VmManager;
@@ -150,6 +153,25 @@ public class ProcessDownVmCommand<T extends ProcessDownVmParameters> extends Com
             VdsManager vdsManager = resourceManager.getVdsManager(getParameters().getHostId(), false);
             if (vdsManager != null) {
                 vdsManager.unpinVmCpus(getVm().getId());
+            }
+        }
+
+        if (getVm().getExitStatus() == VmExitStatus.Error) {
+            // The VM went down uncleanly - its bitmaps were never flushed by qemu. Reconcile the
+            // checkpoints with the bitmaps on the disks while they are still offline, so the next
+            // backup doesn't fail on a broken bitmap and take the whole checkpoints chain down.
+            // The reconcile takes the VM lock exclusively and is not reentrant: when the caller
+            // (e.g. RunVm removing a leftover stateless snapshot before the VM starts) already
+            // holds the lock and passed it down, hand the lock over to the reconcile instead of
+            // acquiring it a second time, and drop our own reference so it isn't released twice -
+            // same pattern as RunVmCommand removing the stateless snapshot. The reconcile keeps
+            // the lock until its last bitmap child finished, then releases it once.
+            EngineLock lock = getContext().getLock();
+            runInternalActionWithTasksContext(ActionType.ReconcileVmCheckpoints,
+                    new ReconcileVmCheckpointsParameters(getVmId()),
+                    lock);
+            if (lock != null) {
+                setLock(null);
             }
         }
 
