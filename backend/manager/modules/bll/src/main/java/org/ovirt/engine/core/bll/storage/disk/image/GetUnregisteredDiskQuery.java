@@ -11,6 +11,7 @@ import org.ovirt.engine.core.bll.QueriesCommandBase;
 import org.ovirt.engine.core.bll.context.EngineContext;
 import org.ovirt.engine.core.common.action.GetCinderEntityByStorageDomainIdParameters;
 import org.ovirt.engine.core.common.businessentities.StorageDomain;
+import org.ovirt.engine.core.common.businessentities.StoragePool;
 import org.ovirt.engine.core.common.businessentities.storage.DiskImage;
 import org.ovirt.engine.core.common.businessentities.storage.QemuImageInfo;
 import org.ovirt.engine.core.common.businessentities.storage.VolumeFormat;
@@ -136,7 +137,7 @@ public class GetUnregisteredDiskQuery<P extends GetUnregisteredDiskQueryParamete
                         storageDomainId,
                         diskId,
                         volumeId,
-                        null,
+                        getSpmId(storagePoolId),
                         true);
             } catch (Exception e) {
                 // do nothing, an exception string will be returned since qemuImageInfo is null.
@@ -148,5 +149,15 @@ public class GetUnregisteredDiskQuery<P extends GetUnregisteredDiskQueryParamete
             newDiskImage.setQcowCompat(qemuImageInfo.getQcowCompat());
         }
         return true;
+    }
+
+    /**
+     * While a storage domain is being attached, only the SPM is sure to be able to prepare its images. Other hosts may
+     * not have set up the domain yet. Returns null if there is no SPM, and then any host is used.
+     */
+    private Guid getSpmId(Guid storagePoolId) {
+        StoragePool storagePool = storagePoolDao.get(storagePoolId);
+        Guid spmId = storagePool == null ? null : storagePool.getSpmVdsId();
+        return Guid.isNullOrEmpty(spmId) ? null : spmId;
     }
 }
