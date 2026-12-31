@@ -12,7 +12,11 @@ public class PrepareImageReturn extends StatusReturn {
     @SuppressWarnings("unchecked")
     public PrepareImageReturn(Map<String, Object> innerMap) {
         super(innerMap);
-        imagePath = (String) ((Map<String, Object>) innerMap.get(INFO)).get(PATH);
+        // The info is missing when VDSM returns an error
+        Map<String, Object> info = (Map<String, Object>) innerMap.get(INFO);
+        if (info != null) {
+            imagePath = (String) info.get(PATH);
+        }
     }
 
     public String getImagePath() {

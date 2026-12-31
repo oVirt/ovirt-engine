@@ -131,6 +131,7 @@ public class GetUnregisteredDiskQuery<P extends GetUnregisteredDiskQueryParamete
             DiskImage newDiskImage) {
         if (newDiskImage.getVolumeFormat().equals(VolumeFormat.COW)) {
             QemuImageInfo qemuImageInfo = null;
+            String errorMessage = "Failed to fetch qemu image info from storage";
             try {
                 qemuImageInfo = imagesHandler.getQemuImageInfoFromVdsm(storagePoolId,
                         storageDomainId,
@@ -139,10 +140,12 @@ public class GetUnregisteredDiskQuery<P extends GetUnregisteredDiskQueryParamete
                         null,
                         true);
             } catch (Exception e) {
-                // do nothing, an exception string will be returned since qemuImageInfo is null.
+                // An exception string will be returned since qemuImageInfo is null.
+                errorMessage = String.format("%s: %s", errorMessage, e.getMessage());
+                log.debug("Exception while fetching qemu image info", e);
             }
             if (qemuImageInfo == null) {
-                getQueryReturnValue().setExceptionString("Failed to fetch qemu image info from storage");
+                getQueryReturnValue().setExceptionString(errorMessage);
                 return false;
             }
             newDiskImage.setQcowCompat(qemuImageInfo.getQcowCompat());
